@@ -34,10 +34,11 @@ gnu-grep = "latest"
 task = "go-task"
 
 [tasks.build]
-run = "cargo build --release"
+run = "idris2 Ddraig.idr -o ddraig"
 
 [tasks.test]
-run = "cargo test"
+depends = ["build"]
+run = "sh tests/golden.sh"
 
 [tasks.lint]
 run = "bun install --frozen-lockfile && bunx --no-install --bun prettier --check ."

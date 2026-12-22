@@ -56,7 +56,7 @@ p { margin: 0 0 1rem; }        /* paragraph spacing >= 2x font (1.4.12) */
 /* 2.4.1 skip link — visible on focus, high contrast, large target. */
 .skip-link {
   position: absolute; left: -9999px; top: 0;
-  background: var(--link); color: #ffffff;
+  background: var(--link); color: var(--bg);
   padding: .75rem 1.25rem; border-radius: 0 0 var(--radius) 0;
   font-weight: 600; z-index: 100; min-height: 44px; line-height: 1.4;
 }
