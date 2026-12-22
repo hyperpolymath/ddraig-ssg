@@ -23,9 +23,13 @@ jobs:
       # Replaces ghcr.io/idris-community/idris2:latest, whose :latest tag was removed upstream.
       image: ghcr.io/stefan-hoeck/idris2-pack@sha256:f0758996a931fb35d9ecb1de273c4d59dabe2a09b433afc7e357f65a08b7e1ff
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check Idris 2 in the pinned image
+        run: sh .github/scripts/check-idris-version.sh 0.8.0
       - name: Compile Ddraig
         run: idris2 Ddraig.idr -o ddraig
+      - name: Check the CLI entry point
+        run: ./build/exec/ddraig --version
       - name: Type-check typed HTML core (proof O2 + alt-presence)
         run: idris2 --check Html.idr
       - name: Type-check a2ml STATE validator (proof O1 - validateState total)
@@ -34,6 +38,8 @@ jobs:
         run: idris2 --check Attest.idr
       - name: Type-check diagnostics (total; every code has an explanation)
         run: idris2 --check Diagnostic.idr
+      - name: Type-check the TOML parser
+        run: idris2 --check Toml.idr
       - name: Type-check site configuration (validateConfig total)
         run: idris2 --check Config.idr
       - name: Test Markdown
@@ -48,7 +54,8 @@ jobs:
         run: ./build/exec/ddraig test-attest
       - name: Test diagnostics (unique codes, suggestions)
         run: ./build/exec/ddraig test-diagnostics
-      - name: Validate this repo's STATE descriptile (a2ml O1)
+      # Keep this legacy compatibility input until the release checks migrate too.
+      - name: Validate legacy STATE.a2ml (O1)
         run: ./build/exec/ddraig validate-state .machine_readable/descriptiles/STATE.a2ml
       - name: Golden tests (output byte-identical to tests/golden/)
         # Any change to ddraig's output must arrive with its diff to
@@ -62,17 +69,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: caller
       - name: Checkout the estate standards (checker script)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: metadatastician/standards
           ref: 9bdf864cc7f2c8e24b4df84bf00d04158eee3ad5
           path: standards
       - name: Check escape hatches against docs/proof-debt.adoc
-        run: bash standards/scripts/check-trusted-base.sh caller
+        run: |
+          test -s caller/docs/proof-debt.adoc
+          bash standards/scripts/check-trusted-base.sh --tier=all --extended-mode=strict caller
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -80,9 +89,11 @@ jobs:
       # idris2 + pack toolchain, digest-pinned (tag: latest) per estate SHA-pin policy.
       # Replaces ghcr.io/idris-community/idris2:latest, whose :latest tag was removed upstream.
       image: ghcr.io/stefan-hoeck/idris2-pack@sha256:f0758996a931fb35d9ecb1de273c4d59dabe2a09b433afc7e357f65a08b7e1ff
-    needs: test
+    needs: [test, trusted-base]
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check Idris 2 in the pinned image
+        run: sh .github/scripts/check-idris-version.sh 0.8.0
       - name: Compile Ddraig
         run: idris2 Ddraig.idr -o ddraig
       - name: Build sample site
@@ -91,13 +102,19 @@ jobs:
         # the site moves to a custom domain.
         run: ./build/exec/ddraig build examples _site https://hyperpolymath.github.io/ddraig-ssg
       - name: Check sample site
-        # `ddraig build` exits 0 when it finds no Markdown sources, so the
-        # .md -> .adoc rename in #17 built an empty site and still passed.
-        # Fail on that, and on links that would miss the Pages sub-path.
+        # Inspect the actual site before uploading it, including the hidden report.
         run: |
-          test -s _site/index.html
-          test -s _site/about.html
-          grep -q 'href="/ddraig-ssg/assets/style.css"' _site/index.html
+          set -eu
+          for path in index.html about.html assets/style.css feed.xml sitemap.xml .well-known/accessibility-attestation.json; do
+            test -s "_site/$path"
+          done
+          grep -Fq 'href="/ddraig-ssg/assets/style.css"' _site/index.html
+          grep -Fq 'href="about.html"' _site/index.html
+          grep -Fq './build/exec/ddraig build examples _site' _site/about.html
+          grep -Fq 'href="/ddraig-ssg/"' _site/about.html
+          grep -Fq 'https://hyperpolymath.github.io/ddraig-ssg/about.html' _site/feed.xml
+          grep -Fq 'https://hyperpolymath.github.io/ddraig-ssg/index.html' _site/sitemap.xml
+          test "$(grep -Fc '"certified": true' _site/.well-known/accessibility-attestation.json)" = 2
       - name: Upload artifact
         # v5 pins its inner actions/upload-artifact to a commit SHA; v3 used the
         # `@v4` tag, which the SHA-pin policy rejects at job set-up. v4+ drops

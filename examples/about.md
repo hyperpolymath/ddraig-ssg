@@ -9,4 +9,4 @@ date: 2026-06-22
 # Getting started
 
 1. Compile: `idris2 Ddraig.idr -o ddraig`
-2. Build: `ddraig build examples _site`
+2. Build: `./build/exec/ddraig build examples _site`
