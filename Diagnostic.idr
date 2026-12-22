@@ -53,6 +53,8 @@ data Code
   | UnknownCommand
   | WrongArguments
   | UnknownCode
+  | BuildIO
+  | OutputConflict
   | TomlSyntax
   | TomlUnsupported
   | TomlDuplicate
@@ -64,6 +66,7 @@ data Code
   | ConfigUnreadable
   | TemplateUnknownVariable
   | TemplateNotText
+  | NoPages
   | ImageMissingAlt
 
 ||| Every code, in identifier order. Keep in step with `Code`: the
@@ -73,9 +76,10 @@ public export
 allCodes : List Code
 allCodes =
   [ BadSourceDateEpoch, SourceDirMissing, UnknownCommand, WrongArguments, UnknownCode
+  , BuildIO, OutputConflict
   , TomlSyntax, TomlUnsupported, TomlDuplicate, ConfigUnknownTable, ConfigUnknownKey
   , ConfigWrongType, ConfigBadValue, ConfigMenuEntry, ConfigUnreadable
-  , TemplateUnknownVariable, TemplateNotText, ImageMissingAlt ]
+  , TemplateUnknownVariable, TemplateNotText, NoPages, ImageMissingAlt ]
 
 ||| The stable identifier printed in messages and accepted by `ddraig explain`.
 ||| Never reuse or renumber one: people search for them.
@@ -86,6 +90,8 @@ codeId SourceDirMissing        = "DDR0002"
 codeId UnknownCommand          = "DDR0003"
 codeId WrongArguments          = "DDR0004"
 codeId UnknownCode             = "DDR0005"
+codeId BuildIO                 = "DDR0006"
+codeId OutputConflict          = "DDR0007"
 codeId TomlSyntax              = "DDR0101"
 codeId TomlUnsupported         = "DDR0102"
 codeId TomlDuplicate           = "DDR0103"
@@ -97,6 +103,7 @@ codeId ConfigMenuEntry         = "DDR0108"
 codeId ConfigUnreadable        = "DDR0109"
 codeId TemplateUnknownVariable = "DDR0201"
 codeId TemplateNotText         = "DDR0202"
+codeId NoPages                 = "DDR0301"
 codeId ImageMissingAlt         = "DDR0801"
 
 ||| Look a code up by its identifier (exact match).
@@ -153,6 +160,15 @@ explanation UnknownCode = MkExplanation
   "`ddraig explain` was given an identifier that is not a diagnostic code"
   [ "Diagnostic codes look like DDR0001. Run `ddraig explain` with no argument to"
   , "list every code with a one-line description."
+  ]
+explanation BuildIO = MkExplanation
+  "a build file or directory could not be read or written"
+  [ "Check the path, permissions and free space. Retry with fresh output."
+  ]
+explanation OutputConflict = MkExplanation
+  "the output directory is not empty or two output paths conflict"
+  [ "Choose a fresh output directory. Each output must have one owner."
+  , "Check public/, reserved metadata paths and duplicate page names."
   ]
 explanation TomlSyntax = MkExplanation
   "a line of a TOML file is not valid TOML"
@@ -238,6 +254,10 @@ explanation TemplateNotText = MkExplanation
   [ "Templates can show strings, numbers and true/false. A list, such as"
   , "tags = [\"a\", \"b\"], needs a loop, which arrives with the template engine"
   , "(work package 1, milestone 2). Until then, use a string."
+  ]
+explanation NoPages = MkExplanation
+  "the site has no non-draft Markdown pages"
+  [ "Add a non-draft .md or .markdown page outside the reserved directories."
   ]
 explanation ImageMissingAlt = MkExplanation
   "an image has no alt text and is not marked decorative"

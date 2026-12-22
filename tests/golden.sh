@@ -109,6 +109,8 @@ run_case template-vars          "$D" build fixtures/template-vars out
 run_case data-broken            "$D" build fixtures/data-broken out
 run_case images-missing-alt     "$D" build fixtures/images out
 
+sh tests/build-integrity.sh "$D"
+
 # --- Update, or compare ------------------------------------------------------------
 if $update; then
   rm -rf "$golden/cli" "$golden/examples" "$golden/sites" "$golden/errors"

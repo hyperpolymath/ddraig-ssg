@@ -102,6 +102,8 @@ The codes that exist today:
 | DDR0003 | The first argument is not a ddraig command
 | DDR0004 | A command was given the wrong number of arguments
 | DDR0005 | `ddraig explain` was given something that is not a diagnostic code
+| DDR0006 | A build file or directory could not be read or written
+| DDR0007 | The output directory is not empty or two output paths conflict
 | DDR0101 | A line of a TOML file is not valid TOML
 | DDR0102 | A TOML feature that ddraig does not read
 | DDR0103 | A key or a table is defined twice
@@ -113,6 +115,7 @@ The codes that exist today:
 | DDR0109 | A configuration file could not be read
 | DDR0201 | A template uses a `{{site...}}` or `{{data...}}` variable that does not exist
 | DDR0202 | A template variable holds a list, which cannot be shown as text
+| DDR0301 | The site has no non-draft Markdown pages
 | DDR0801 | An image has no alt text and is not marked decorative (`{.decorative}`)
 |===
 

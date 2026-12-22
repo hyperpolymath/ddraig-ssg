@@ -109,7 +109,7 @@ and runs the golden suite. The short command `ddraig` below assumes that
 [source,bash]
 ----
 ddraig build <src-dir> <out-dir> [base-url]   # build a site
-ddraig clean <out-dir>                         # remove an output dir
+ddraig clean <out-dir>                         # remove files, leave directories
 ddraig validate-state <file.a2ml>              # validate an a2ml STATE descriptile
 ddraig validate-config <ddraig.toml>           # check a site configuration
 ddraig explain [code]                          # explain a diagnostic code, or list them
@@ -156,6 +156,21 @@ Opening the files directly from disk breaks root-relative links.
 For the Pages layout, pass the full base URL and mount the output at its
 path. Include `.well-known/accessibility-attestation.json` in the published
 artifact. Only publish a successful, checked build.
+
+== Build output and retries
+
+Use a new directory for each attempt, or an existing empty directory.
+A non-empty output or a collision between pages, public files, assets
+and generated paths stops the build with `DDR0007`. Paths are compared
+case-insensitively. Draft pages also reserve their URLs. To supply a theme,
+put it at `assets/style.css` in the input. A site with no non-draft pages
+fails with `DDR0301`. Check `ddraig explain DDR0006` for file errors.
+
+A failed build can leave partial output, including the report for a page
+that failed certification. Keep it for diagnosis and retry in a new directory.
+The `clean` command leaves directories in place. Use only trusted, stable
+source and output paths. These checks do not provide symlink containment
+or atomic publication.
 
 == Source layout
 
