@@ -1466,7 +1466,7 @@ checkTemplates : HasIO io => (src : String) -> List (String, TValue) -> io (List
 checkTemplates src vars = do
   let dir = joinPath src "templates"
   ls <- listDir dir
-  rels <- case ls of
+  rels <- the (io (List String)) $ case ls of
     Left FileNotFound => pure []
     Left err => ioProblem ("cannot list " ++ dir) err
     Right _ => walkFiles dir ""
@@ -1499,8 +1499,10 @@ buildSite src out cliBase = do
   srcProblems <- checkSourceDir src
   today <- currentUtcDate
   let srcOk = null srcProblems
-  (cfgPath, cfgResult) <- if srcOk then loadSiteConfig src else pure (Nothing, Right noConfig)
-  (datas, dataProblems) <- if srcOk then loadDataFiles src else pure ([], [])
+  (cfgPath, cfgResult) <- the (io (Maybe String, Either (List Diagnostic) SiteConfig)) $
+    if srcOk then loadSiteConfig src else pure (Nothing, Right noConfig)
+  (datas, dataProblems) <- the (io (List DataFile, List Diagnostic)) $
+    if srcOk then loadDataFiles src else pure ([], [])
   let cfg = either (const noConfig) id cfgResult
   -- base URL: the command line's, else ddraig.toml's
   let base = if cliBase /= "" then cliBase else fromMaybe "" cfg.siteBaseUrl
@@ -1528,8 +1530,8 @@ buildSite src out cliBase = do
        let mdFiles = filter (\p => isMarkdown p && not (underSpecial p)) all
        let copies = mapMaybe assetTarget all
        let customStyle = elem "assets/style.css" all
-       let generated = ["sitemap.xml","feed.xml",".well-known/accessibility-attestation.json"]
-       let styles = if customStyle then [] else ["assets/style.css"]
+       let generated : List String = ["sitemap.xml","feed.xml",".well-known/accessibility-attestation.json"]
+       let styles : List String = if customStyle then [] else ["assets/style.css"]
        checkTargets (map toHtmlPath mdFiles ++ map snd copies ++ generated ++ styles)
        mkDirP out
        checkDestination out
