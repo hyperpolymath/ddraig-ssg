@@ -705,11 +705,11 @@ a:focus, button:focus, input:focus, [tabindex]:focus { outline: 3px solid var(--
 .brand { font-weight: 700; font-size: 1.2rem; color: var(--fg); text-decoration: none; }
 .nav-links { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0; padding: 0; }
 /* 2.5.8/2.5.5 target size: interactive nav targets >= 44x44. */
-.nav-links a, .brand { display: inline-flex; align-items: center; min-height: 44px; }
+.nav-links a, .brand { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
 
 /* 1.4.1 use of colour: links are underlined, not colour-only. */
 a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
-a:hover { color: var(--link-hover); }
+a:not(.skip-link):hover { color: var(--link-hover); }
 .brand, .nav-links a { text-decoration: none; }
 .nav-links a:hover, .nav-links a:focus { text-decoration: underline; }
 

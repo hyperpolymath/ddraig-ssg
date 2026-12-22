@@ -6,7 +6,7 @@
 
 image:https://img.shields.io/badge/language-Idris%202-blue[Idris 2]
 image:https://img.shields.io/badge/licence-MPL--2.0-brightgreen[MPL-2.0]
-image:https://img.shields.io/badge/a11y-WCAG%202.2%20AAA--capable-success[WCAG 2.2 AAA-capable]
+image:https://img.shields.io/badge/a11y-content%20checks-blue[Accessibility checks on parsed content]
 
 *Ddraig* (Welsh for _dragon_) is a static-site generator written in pure
 {idris} — "types that breathe fire". It turns Markdown + front-matter into a
@@ -43,9 +43,10 @@ toc::[]
 * *Discovery & SEO* — generates `sitemap.xml` and a valid Atom `feed.xml`
   (absolute URLs when a base URL is given); the default template emits
   `<link rel="canonical">` plus Open Graph and Twitter Card meta.
-* *Accessibility* — the default theme is *WCAG 2.2 AAA-capable*: contrast-
-  verified ≥ 7:1 palette (light + dark), skip link, labelled landmarks,
-  visible `:focus-visible`, reduced-motion, reflow, and ≥ 44px targets.
+* *Accessibility* — the default theme targets WCAG 2.2 AAA with a skip
+  link, labelled landmarks, visible focus, reduced motion and 44px navigation
+  targets. The test suite checks skip-link contrast in light and dark
+  palettes. Verify interaction and layout on the rendered pages.
   See link:ACCESSIBILITY-CHECKLIST.adoc[ACCESSIBILITY-CHECKLIST.adoc] for the
   engine-owned vs author-owned success criteria.
 * *Proof-carrying accessibility (O3)* — every page is run through a *total*

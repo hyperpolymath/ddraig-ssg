@@ -15,11 +15,11 @@ toc::[]
 
 [cols="1,3",options="header"]
 |===
-| WCAG 2.2 SC | How it is met
+| WCAG 2.2 SC | Default theme implementation and review targets
 
 | 1.3.1 Info & Relationships (A) | Semantic HTML5 landmarks (`header`/`nav`/`main`/`footer`), heading hierarchy, lists, `<th scope>` + `<caption>` on generated tables.
 | 1.4.1 Use of Colour (A) | Links are underlined, not colour-only.
-| 1.4.3 Contrast (AA) / 1.4.6 Contrast Enhanced (AAA) | Default palette is contrast-verified ≥ 7:1 for all text (light & dark): body 17.1:1, muted 10.7:1, links 9.9:1.
+| 1.4.3 Contrast (AA) / 1.4.6 Contrast Enhanced (AAA) | Aim for ≥ 7:1 for normal text in light and dark modes. The skip link reverses the link and background colours. Inspect overrides and interaction states on the finished pages.
 | 1.4.10 Reflow (AA) | Fluid layout, `rem` units, `overflow-wrap`, no fixed widths — no horizontal scroll at 320px.
 | 1.4.11 Non-text Contrast (AA) | UI borders / focus ring ≥ 3:1.
 | 1.4.12 Text Spacing (AA) | `line-height` 1.6, paragraph spacing, no clipping on user overrides.
@@ -51,6 +51,17 @@ toc::[]
 |===
 
 == Verifying a build
+
+`sh tests/golden.sh` checks the skip-link rules and computes both palette
+ratios from the emitted stylesheet using the
+https://www.w3.org/TR/WCAG22/#dfn-relative-luminance[W3C luminance formula].
+It does not run a browser. Tab to the skip link, hover while focused,
+then activate it and check that keyboard navigation continues in the main
+content. Repeat in light and dark modes.
+
+The per-page report checks the parsed heading structure and image labels.
+It records the count of raw HTML blocks. Review those blocks, template
+landmarks and the rendered document separately.
 
 * Markup validity: `java -jar vnu.jar --also-check-css <out>/**/*.html`
 * Contrast: recompute any custom colours to ≥ 7:1 (AAA) before shipping.
