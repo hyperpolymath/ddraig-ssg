@@ -12,6 +12,10 @@ what `ddraig` produces:
 * `errors/<case>.stdout`, `.stderr`, `.status`: what a user sees for each
   deliberately broken command in `tests/golden.sh` (see DIAGNOSTICS.adoc).
 
+The harness also runs `tests/build-integrity.sh` with disposable inputs
+and checks skip-link palette values using `tests/contrast.awk`. Neither
+check is waived by `--update`.
+
 These files are generated. Do not edit them by hand. When a change to `ddraig`
 changes its output on purpose, regenerate them with
 `sh tests/golden.sh --update` and commit the resulting diff with that change, so

@@ -682,7 +682,7 @@ p { margin: 0 0 1rem; }        /* paragraph spacing >= 2x font (1.4.12) */
 /* 2.4.1 skip link — visible on focus, high contrast, large target. */
 .skip-link {
   position: absolute; left: -9999px; top: 0;
-  background: var(--link); color: #ffffff;
+  background: var(--link); color: var(--bg);
   padding: .75rem 1.25rem; border-radius: 0 0 var(--radius) 0;
   font-weight: 600; z-index: 100; min-height: 44px; line-height: 1.4;
 }
@@ -705,11 +705,11 @@ a:focus, button:focus, input:focus, [tabindex]:focus { outline: 3px solid var(--
 .brand { font-weight: 700; font-size: 1.2rem; color: var(--fg); text-decoration: none; }
 .nav-links { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0; padding: 0; }
 /* 2.5.8/2.5.5 target size: interactive nav targets >= 44x44. */
-.nav-links a, .brand { display: inline-flex; align-items: center; min-height: 44px; }
+.nav-links a, .brand { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
 
 /* 1.4.1 use of colour: links are underlined, not colour-only. */
 a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
-a:hover { color: var(--link-hover); }
+a:not(.skip-link):hover { color: var(--link-hover); }
 .brand, .nav-links a { text-decoration: none; }
 .nav-links a:hover, .nav-links a:focus { text-decoration: underline; }
 
@@ -829,6 +829,54 @@ applyTemplate template fm pv htmlContent tocHtml =
 -- Filesystem helpers
 -- ============================================================================
 
+-- ----------------------------------------------------------------------------
+-- Reporting problems (format and codes: Diagnostic.idr, DIAGNOSTICS.adoc)
+-- ----------------------------------------------------------------------------
+
+-- Print diagnostics on stderr, quoting the source line of any that point into
+-- a readable file.
+report : HasIO io => List Diagnostic -> io ()
+report ds = do
+  srcs <- traverse load (nub (mapMaybe diagFile ds))
+  -- progress written so far comes first, even when stdout is a buffered pipe
+  fflush stdout
+  ignore (fPutStr stderr (renderAll (\f => join (lookup f srcs)) ds))
+  where
+    load : String -> io (String, Maybe String)
+    load f = do r <- readFile f; pure (f, either (const Nothing) Just r)
+
+-- Report problems, then a one-line verdict, and exit with status 1.
+failWith : HasIO io => (verdict : String) -> List Diagnostic -> io a
+failWith verdict ds = do
+  report ds
+  ignore (fPutStrLn stderr ("\nddraig: " ++ verdict ++ ": " ++ summary ds))
+  exitWith (ExitFailure 1)
+
+-- Report problems that stop a build, and exit with status 1.
+failBuild : HasIO io => List Diagnostic -> io a
+failBuild = failWith "build stopped"
+
+ioProblem : HasIO io => String -> FileError -> io a
+ioProblem op err = failBuild [diagError BuildIO (op ++ " (" ++ show err ++ ")")]
+
+writeOutput : HasIO io => String -> String -> io ()
+writeOutput path body = do
+  Right () <- writeFile path body
+    | Left err => ioProblem ("cannot write " ++ path) err
+  pure ()
+
+-- Never mix runs. A previous failure may have left useful evidence.
+checkDestination : HasIO io => String -> io ()
+checkDestination "" = failBuild [diagError OutputConflict "empty output path"]
+checkDestination out = do
+  r <- listDir out
+  case r of
+    Left FileNotFound => pure ()
+    Left err => ioProblem ("cannot inspect output " ++ out) err
+    Right [] => pure ()
+    Right _ => failBuild [withHelp "choose a new or empty output directory" $
+                            diagError OutputConflict ("output directory is not empty: " ++ out)]
+
 -- Is this path a directory?  listDir returns Right for dirs, Left for files.
 isDir : HasIO io => String -> io Bool
 isDir path = do
@@ -856,8 +904,11 @@ mkDirP path = go (parts (unpack path)) ""
       let cur = if acc == ""
                    then (if strHasPrefix "/" path then "/" ++ p else p)
                    else acc ++ "/" ++ p
-      in do _ <- createDir cur   -- ignore "already exists"
-            go ps cur
+      in do r <- createDir cur
+            case r of
+              Right () => go ps cur
+              Left FileExists => go ps cur
+              Left err => ioProblem ("cannot create directory " ++ cur) err
 
 -- directory portion of a file path
 dirOf : String -> String
@@ -882,7 +933,7 @@ walkFiles root rel = do
   let dir = joinPath root rel
   r <- listDir dir
   case r of
-    Left _ => pure []
+    Left err => ioProblem ("cannot list " ++ dir) err
     Right entries => concatMap' (sort entries)
   where
     concatMap' : List String -> io (List String)
@@ -890,33 +941,50 @@ walkFiles root rel = do
     concatMap' (e :: es) = do
       let childRel = if rel == "" then e else rel ++ "/" ++ e
       let childAbs = joinPath root childRel
-      d <- isDir childAbs
-      here <- if d then walkFiles root childRel else pure [childRel]
+      entry <- openDir childAbs
+      here <- case entry of
+        Right opened => do
+          closeDir opened
+          walkFiles root childRel
+        Left PermissionDenied => ioProblem ("cannot inspect " ++ childAbs) PermissionDenied
+        Left err => do
+          readable <- System.File.Meta.exists childAbs
+          if readable then pure [childRel] else ioProblem ("cannot inspect " ++ childAbs) err
       rest <- concatMap' es
       pure (here ++ rest)
 
--- Recursive copy of a directory tree (text contents).
-copyTree : HasIO io => (src : String) -> (dst : String) -> io ()
-copyTree src dst = do
-  d <- isDir src
-  if not d
-     then pure ()  -- nothing to copy
-     else do
-       _ <- mkDirP dst
-       rels <- walkFiles src ""
-       copyEach rels
+-- One source inventory supplies both collision checks and binary asset copies.
+assetRoots : List String
+assetRoots = ["assets","static","css","js","images"]
+
+assetTarget : String -> Maybe (String, String)
+assetTarget rel =
+  if strHasPrefix "public/" rel then Just (rel, strDropPrefix "public/" rel)
+  else if any (\d => strHasPrefix (d ++ "/") rel) assetRoots then Just (rel, rel)
+  else Nothing
+
+copyAsset : HasIO io => String -> String -> (String, String) -> io ()
+copyAsset src out (fromRel, toRel) = do
+  let fromPath = joinPath src fromRel
+  let dst = joinPath out toRel
+  mkDirP (dirOf dst)
+  Right () <- System.File.copyFile fromPath dst
+    | Left (err, _) => ioProblem ("cannot copy " ++ fromPath ++ " to " ++ dst) err
+  pure ()
+
+-- Sorting by components keeps every descendant beside its ancestor.
+-- Reserve draft URLs too, so turning off draft cannot change the owner.
+checkTargets : HasIO io => List String -> io ()
+checkTargets paths = checkPairs (sortBy (\x, y => compare (parts x) (parts y)) paths)
   where
-    copyEach : List String -> io ()
-    copyEach [] = pure ()
-    copyEach (rel :: rs) = do
-      let s = joinPath src rel
-      let dpath = joinPath dst rel
-      _ <- mkDirP (dirOf dpath)
-      content <- readFile s
-      case content of
-        Right txt => ignore (writeFile dpath txt)
-        Left _ => pure ()
-      copyEach rs
+    parts : String -> List String
+    parts s = strSplitOn '/' (toLower s)
+    checkPairs : List String -> io ()
+    checkPairs (x :: y :: rest) =
+      if toLower x == toLower y || strHasPrefix (toLower x ++ "/") (toLower y)
+         then failBuild [diagError OutputConflict ("conflicting output paths: " ++ x ++ " and " ++ y)]
+         else checkPairs (y :: rest)
+    checkPairs _ = pure ()
 
 -- ============================================================================
 -- Build pipeline
@@ -933,8 +1001,8 @@ resolvePartials src tpl = go tpl 64
         Nothing => pure t
         Just (before, name, after) => do
           let pf = joinPath src ("templates/partials/" ++ name ++ ".html")
-          r <- readFile pf
-          let body = case r of Right c => c; Left _ => ""
+          Right body <- readFile pf
+            | Left err => ioProblem ("cannot read partial " ++ pf) err
           go (before ++ body ++ after) depth
       where
         -- find first "{{> name}}"; returns (before, name, after)
@@ -949,7 +1017,7 @@ resolvePartials src tpl = go tpl 64
                        _ => findInclude more (c :: acc)
              else findInclude more (c :: acc)
 
--- Load template by layout name; fall back to built-in. Partials are inlined,
+-- Only a missing default layout falls back to the built-in. Partials are inlined,
 -- then {{site...}} and {{data...}} variables are filled in (they were checked
 -- before the build started, by checkTemplates).
 loadTemplate : HasIO io => (src : String) -> (vars : List (String, TValue)) -> (layout : String) -> io String
@@ -961,7 +1029,9 @@ loadTemplate src vars layout = do
   case r of
     Right c => do full <- resolvePartials src c
                   pure (fst (resolveVars tplEscape vars path full))
-    Left _ => pure defTemplate
+    Left FileNotFound => if name2 == "default.html" then pure defTemplate
+                            else ioProblem ("cannot read template " ++ path) FileNotFound
+    Left err => ioProblem ("cannot read template " ++ path) err
 
 -- change ".md"/".markdown" extension to ".html"
 toHtmlPath : String -> String
@@ -1101,7 +1171,7 @@ missingAltDiags file content srcs = start (lines content) srcs
            else next 1 False ls ss
       _ => next 1 False ls ss
 
--- Build one markdown file. Nothing only when the file is a draft or unreadable.
+-- Only drafts may be omitted. Failed I/O stops the build.
 buildOne : HasIO io => BuildCtx -> (rel : String) -> io (Maybe PageResult)
 buildOne ctx rel = do
   let src = ctx.ctxSrc
@@ -1111,7 +1181,7 @@ buildOne ctx rel = do
   let inPath = joinPath src rel
   r <- readFile inPath
   case r of
-    Left e => do putStrLn ("  ! read error: " ++ inPath); pure Nothing
+    Left err => ioProblem ("cannot read " ++ inPath) err
     Right content => do
       let (fm, body) = parseFrontmatter content
       if fm.draft
@@ -1136,7 +1206,7 @@ buildOne ctx rel = do
            _ <- mkDirP (dirOf outPath)
            w <- writeFile outPath html
            case w of
-             Left e => do putStrLn ("  ! write error: " ++ outPath); pure Nothing
+             Left err => ioProblem ("cannot write " ++ outPath) err
              Right () => do
                -- O3: the total accessibility decision over the typed content tree.
                let (certified, viols) = case certify md.blocks of
@@ -1149,20 +1219,6 @@ buildOne ctx rel = do
                              (countRawF md.blocks)
                              (missingAltDiags inPath content (unlabelledF md.blocks))))
 
--- Copy known asset dirs (assets/static/css/js/images) preserving name.
-copyAssets : HasIO io => (src : String) -> (out : String) -> io ()
-copyAssets src out = go ["assets","static","css","js","images"]
-  where
-    go : List String -> io ()
-    go [] = pure ()
-    go (d :: ds) = do
-      let s = joinPath src d
-      present <- isDir s
-      when present $ do
-        putStrLn ("  asset dir: " ++ d ++ "/")
-        copyTree s (joinPath out d)
-      go ds
-
 -- Does a file exist (readable)?
 fileExists : HasIO io => String -> io Bool
 fileExists path = do
@@ -1171,31 +1227,14 @@ fileExists path = do
     Right _ => pure True
     Left _ => pure False
 
--- Write the canonical AAA default stylesheet to <out>/assets/style.css,
--- UNLESS the source site already provides assets/style.css (then the site's
--- own file wins — copyAssets will have copied it).
-writeDefaultStyle : HasIO io => (src : String) -> (out : String) -> io ()
-writeDefaultStyle src out = do
-  let srcStyle = joinPath src "assets/style.css"
-  has <- fileExists srcStyle
-  if has
-     then putStrLn "  assets/style.css: provided by site (default theme skipped)"
-     else do
-       let dst = joinPath out "assets/style.css"
-       _ <- mkDirP (dirOf dst)
-       w <- writeFile dst defStylesheet
-       case w of
-         Right () => putStrLn "  + assets/style.css (default AAA theme)"
-         Left _ => putStrLn "  ! could not write assets/style.css"
-
--- Copy <src>/public/* into the OUTPUT ROOT.
-copyPublic : HasIO io => (src : String) -> (out : String) -> io ()
-copyPublic src out = do
-  let p = joinPath src "public"
-  present <- isDir p
-  when present $ do
-    putStrLn "  public/ -> output root"
-    copyTree p out
+-- The only theme override is the source's assets/style.css.
+writeDefaultStyle : HasIO io => String -> Bool -> io ()
+writeDefaultStyle out True = putStrLn "  assets/style.css: provided by site (default theme skipped)"
+writeDefaultStyle out False = do
+  let dst = joinPath out "assets/style.css"
+  mkDirP (dirOf dst)
+  writeOutput dst defStylesheet
+  putStrLn "  + assets/style.css (default AAA theme)"
 
 -- ----------------------------------------------------------------------------
 -- URL + date helpers for sitemap / Atom feed
@@ -1278,7 +1317,7 @@ genSitemap base out pages = do
             ++ "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
             ++ urls
             ++ "</urlset>\n"
-  ignore (writeFile (joinPath out "sitemap.xml") xml)
+  writeOutput (joinPath out "sitemap.xml") xml
   putStrLn "  + sitemap.xml"
   where
     entry : Page -> String
@@ -1312,7 +1351,7 @@ genFeed base out now siteTitle pages = do
             ++ "  <generator>Ddraig SSG " ++ ddraigVersion ++ "</generator>\n"
             ++ entries
             ++ "</feed>\n"
-  ignore (writeFile (joinPath out "feed.xml") xml)
+  writeOutput (joinPath out "feed.xml") xml
   putStrLn "  + feed.xml"
   where
     entry : (feedUpdated : String) -> Page -> String
@@ -1354,7 +1393,7 @@ writeAttestation base out now results = do
           ++ "}\n"
   let dst = joinPath out ".well-known/accessibility-attestation.json"
   _ <- mkDirP (dirOf dst)
-  ignore (writeFile dst json)
+  writeOutput dst json
   putStrLn "  + .well-known/accessibility-attestation.json"
   where
     entryJson : PageResult -> String
@@ -1365,33 +1404,6 @@ writeAttestation base out now results = do
         ++ ", \"violations\": ["
         ++ concat (intersperse ", " (map (\v => "\"" ++ jsonEsc v ++ "\"") r.violations))
         ++ "]}"
-
--- ----------------------------------------------------------------------------
--- Reporting problems (format and codes: Diagnostic.idr, DIAGNOSTICS.adoc)
--- ----------------------------------------------------------------------------
-
--- Print diagnostics on stderr, quoting the source line of any that point into
--- a readable file.
-report : HasIO io => List Diagnostic -> io ()
-report ds = do
-  srcs <- traverse load (nub (mapMaybe diagFile ds))
-  -- progress written so far comes first, even when stdout is a buffered pipe
-  fflush stdout
-  ignore (fPutStr stderr (renderAll (\f => join (lookup f srcs)) ds))
-  where
-    load : String -> io (String, Maybe String)
-    load f = do r <- readFile f; pure (f, either (const Nothing) Just r)
-
--- Report problems, then a one-line verdict, and exit with status 1.
-failWith : HasIO io => (verdict : String) -> List Diagnostic -> io a
-failWith verdict ds = do
-  report ds
-  ignore (fPutStrLn stderr ("\nddraig: " ++ verdict ++ ": " ++ summary ds))
-  exitWith (ExitFailure 1)
-
--- Report problems that stop a build, and exit with status 1.
-failBuild : HasIO io => List Diagnostic -> io a
-failBuild = failWith "build stopped"
 
 -- Report a mistake on the command line, and exit with status 2.
 failUsage : HasIO io => List Diagnostic -> io a
@@ -1424,7 +1436,8 @@ loadSiteConfig src = do
   let path = joinPath src "ddraig.toml"
   r <- readFile path
   case r of
-    Left _     => pure (Nothing, Right noConfig)
+    Left FileNotFound => pure (Nothing, Right noConfig)
+    Left err => pure (Just path, Left [diagError ConfigUnreadable ("cannot read " ++ path ++ " (" ++ show err ++ ")")])
     Right text => pure (Just path, checkConfigText path text)
 
 -- <src>/data/*.toml, read for templates; any TOML problems in them.
@@ -1432,7 +1445,8 @@ loadDataFiles : HasIO io => (src : String) -> io (List DataFile, List Diagnostic
 loadDataFiles src = do
   r <- listDir (joinPath src "data")
   case r of
-    Left _      => pure ([], [])
+    Left FileNotFound => pure ([], [])
+    Left err => pure ([], [diagError ConfigUnreadable ("cannot list " ++ joinPath src "data" ++ " (" ++ show err ++ ")")])
     Right names => go (sort (filter (strHasSuffix ".toml") names)) [] []
   where
     go : List String -> List DataFile -> List Diagnostic -> io (List DataFile, List Diagnostic)
@@ -1451,13 +1465,17 @@ loadDataFiles src = do
 checkTemplates : HasIO io => (src : String) -> List (String, TValue) -> io (List Diagnostic)
 checkTemplates src vars = do
   let dir = joinPath src "templates"
-  rels <- walkFiles dir ""
+  ls <- listDir dir
+  rels <- the (io (List String)) $ case ls of
+    Left FileNotFound => pure []
+    Left err => ioProblem ("cannot list " ++ dir) err
+    Right _ => walkFiles dir ""
   found <- traverse (\rel => do
              let path = joinPath dir rel
              r <- readFile path
              pure (case r of
                      Right text => snd (resolveVars tplEscape vars path text)
-                     Left _     => []))
+                     Left err => [diagError BuildIO ("cannot read " ++ path ++ " (" ++ show err ++ ")")]))
            (filter (strHasSuffix ".html") rels)
   pure (concat found)
 
@@ -1481,9 +1499,10 @@ buildSite src out cliBase = do
   srcProblems <- checkSourceDir src
   today <- currentUtcDate
   let srcOk = null srcProblems
-  -- (with no source directory these find nothing, and report nothing)
-  (cfgPath, cfgResult) <- loadSiteConfig src
-  (datas, dataProblems) <- loadDataFiles src
+  (cfgPath, cfgResult) <- the (io (Maybe String, Either (List Diagnostic) SiteConfig)) $
+    if srcOk then loadSiteConfig src else pure (Nothing, Right noConfig)
+  (datas, dataProblems) <- the (io (List DataFile, List Diagnostic)) $
+    if srcOk then loadDataFiles src else pure ([], [])
   let cfg = either (const noConfig) id cfgResult
   -- base URL: the command line's, else ddraig.toml's
   let base = if cliBase /= "" then cliBase else fromMaybe "" cfg.siteBaseUrl
@@ -1505,16 +1524,24 @@ buildSite src out cliBase = do
          putStrLn ("  base URL: " ++ base
                    ++ (if cliBase /= "" then " (from the command line)" else " (from ddraig.toml)"))
        let ctx = MkBuildCtx src out base cfg vars
-       _ <- mkDirP out
+       checkDestination out
        all <- walkFiles src ""
        -- skip files under templates/, public/, and the asset dirs (handled separately)
        let mdFiles = filter (\p => isMarkdown p && not (underSpecial p)) all
+       let copies = mapMaybe assetTarget all
+       let customStyle = elem "assets/style.css" all
+       let generated : List String = ["sitemap.xml","feed.xml",".well-known/accessibility-attestation.json"]
+       let styles : List String = if customStyle then [] else ["assets/style.css"]
+       checkTargets (map toHtmlPath mdFiles ++ map snd copies ++ generated ++ styles)
+       mkDirP out
+       checkDestination out
        putStrLn ("Found " ++ show (length mdFiles) ++ " markdown file(s).")
        results <- buildEach ctx mdFiles
        let pages = map (.page) results
-       copyAssets src out
-       writeDefaultStyle src out
-       copyPublic src out
+       when (null pages) $
+         failBuild [diagError NoPages ("no non-draft Markdown pages in " ++ src)]
+       traverse_ (copyAsset src out) copies
+       writeDefaultStyle out customStyle
        genSitemap base out pages
        genFeed base out now cfg.siteTitle pages
        writeAttestation base out now results
@@ -1533,7 +1560,7 @@ buildSite src out cliBase = do
     underSpecial : String -> Bool
     underSpecial p =
       any (\d => strHasPrefix (d ++ "/") p)
-          ["templates","public","assets","static","css","js","images","data"]
+          (["templates","public","data"] ++ assetRoots)
     buildEach : BuildCtx -> List String -> io (List PageResult)
     buildEach _ [] = pure []
     buildEach ctx (f :: fs) = do

@@ -6,11 +6,12 @@
 
 image:https://img.shields.io/badge/language-Idris%202-blue[Idris 2]
 image:https://img.shields.io/badge/licence-MPL--2.0-brightgreen[MPL-2.0]
-image:https://img.shields.io/badge/a11y-WCAG%202.2%20AAA--capable-success[WCAG 2.2 AAA-capable]
+image:https://img.shields.io/badge/a11y-content%20checks-blue[Accessibility checks on parsed content]
 
 *Ddraig* (Welsh for _dragon_) is a static-site generator written in pure
 {idris} — "types that breathe fire". It turns Markdown + front-matter into a
-complete, accessible website with no Node, npm, or Python in sight.
+static site with accessibility checks on the parsed content. The generator
+requires no Node, npm or Python.
 
 toc::[]
 
@@ -42,9 +43,10 @@ toc::[]
 * *Discovery & SEO* — generates `sitemap.xml` and a valid Atom `feed.xml`
   (absolute URLs when a base URL is given); the default template emits
   `<link rel="canonical">` plus Open Graph and Twitter Card meta.
-* *Accessibility* — the default theme is *WCAG 2.2 AAA-capable*: contrast-
-  verified ≥ 7:1 palette (light + dark), skip link, labelled landmarks,
-  visible `:focus-visible`, reduced-motion, reflow, and ≥ 44px targets.
+* *Accessibility* — the default theme targets WCAG 2.2 AAA with a skip
+  link, labelled landmarks, visible focus, reduced motion and 44px navigation
+  targets. The test suite checks skip-link contrast in light and dark
+  palettes. Verify interaction and layout on the rendered pages.
   See link:ACCESSIBILITY-CHECKLIST.adoc[ACCESSIBILITY-CHECKLIST.adoc] for the
   engine-owned vs author-owned success criteria.
 * *Proof-carrying accessibility (O3)* — every page is run through a *total*
@@ -52,11 +54,11 @@ toc::[]
   exactly one `<h1>`, non-skipping headings, and alt text on every image (an
   image without alt is a located build error, `DDR0801`, unless marked
   `{.decorative}`). The build *fails* if any page is un-attestable, and emits a
-  per-page certificate at `/.well-known/accessibility-attestation.json`. A
-  certified page carries an *echo witness* that its output is the render of a
-  source satisfying those criteria. Raw HTML blocks are passed through but not
-  inspected; the certificate counts them for each page — see
-  link:ARCHITECTURE.adoc[ARCHITECTURE.adoc] (O3).
+  report at `.well-known/accessibility-attestation.json` under the output
+  directory. The echo witness relates the checked tree to its rendered body.
+  The report counts raw HTML blocks without inspecting them. It excludes
+  layouts and copied files, so review the finished page separately.
+  See link:ARCHITECTURE.adoc[ARCHITECTURE.adoc] (O3).
 
 == Architecture
 
@@ -85,10 +87,10 @@ link:docs/proof-debt.adoc[docs/proof-debt.adoc].
 The engine's Markdown rendering now flows through this core — both inline
 content and *block structure* (headings, paragraphs, lists, blockquotes,
 tables, fenced code, thematic breaks) are parsed into typed `Html` nodes and
-emitted by the total `render`. So every image carries alt text, is explicitly
-decorative, or stops the build, and every block is well-formed by
-construction (matching open/close tags, valid nesting). Only
-the document template/layout is still string-based.
+emitted by the total `render`. A typed image needs a non-blank label or an
+explicit decorative marker to pass certification. Templates still operate
+on strings. Review link destinations, alt quality, keyboard navigation and
+contrast in the final site.
 
 == Build
 
@@ -98,14 +100,17 @@ idris2 Ddraig.idr -o ddraig      # produces build/exec/ddraig
 idris2 --check Html.idr           # type-check the typed HTML core (proof)
 ----
 
-Requires `idris2 >= 0.8.0`.
+Requires `idris2 >= 0.8.0` and its runtime. With Idris 2 already on PATH,
+`mise run build` compiles the same launcher and `mise run test` builds it
+and runs the golden suite. The short command `ddraig` below assumes that
+`build/exec/` is on PATH. From a checkout, use `./build/exec/ddraig`.
 
 == Usage
 
 [source,bash]
 ----
 ddraig build <src-dir> <out-dir> [base-url]   # build a site
-ddraig clean <out-dir>                         # remove an output dir
+ddraig clean <out-dir>                         # remove files, leave directories
 ddraig validate-state <file.a2ml>              # validate an a2ml STATE descriptile
 ddraig validate-config <ddraig.toml>           # check a site configuration
 ddraig explain [code]                          # explain a diagnostic code, or list them
@@ -144,6 +149,29 @@ A minimal example site lives in `examples/`:
 ----
 ./build/exec/ddraig build examples _site
 ----
+
+Use an empty output directory separate from the source tree. For a local
+preview, serve `_site/` as the document root of a loopback HTTP server.
+Open the home page, follow “getting-started page”, then use Home to return.
+Opening the files directly from disk breaks root-relative links.
+For the Pages layout, pass the full base URL and mount the output at its
+path. Include `.well-known/accessibility-attestation.json` in the published
+artifact. Only publish a successful, checked build.
+
+== Build output and retries
+
+Use a new directory for each attempt, or an existing empty directory.
+A non-empty output or a collision between pages, public files, assets
+and generated paths stops the build with `DDR0007`. Paths are compared
+case-insensitively. Draft pages also reserve their URLs. To supply a theme,
+put it at `assets/style.css` in the input. A site with no non-draft pages
+fails with `DDR0301`. Check `ddraig explain DDR0006` for file errors.
+
+A failed build can leave partial output, including the report for a page
+that failed certification. Keep it for diagnosis and retry in a new directory.
+The `clean` command leaves directories in place. Use only trusted, stable
+source and output paths. These checks do not provide symlink containment
+or atomic publication.
 
 == Source layout
 
