@@ -148,6 +148,19 @@ hazard prev c cs =
 refuse : Nat -> String -> Either Problem a
 refuse n w = Left (MkProblem n ("unsupported: " ++ w))
 
+||| Whether link text would be read as an attribute list. Takes the nodes newest
+||| first, so the head is the end of the text.
+hasAttributes : List Inline -> Bool
+hasAttributes ns = any equals ns || closesCaret ns
+  where
+    equals : Inline -> Bool
+    equals (Plain p) = elem '=' (unpack p)
+    equals (Mono m) = elem '=' (unpack m)
+    equals _ = False
+    closesCaret : List Inline -> Bool
+    closesCaret (Plain p :: _) = isSuffixOf "^" p
+    closesCaret _ = False
+
 ||| One character in running text, given the rest of the line.
 text : Nat -> Char -> List Char -> Scan -> Either Problem Scan
 text n c cs s =
@@ -167,7 +180,12 @@ text n c cs s =
              _ => Right (if opens then { prev := c } (open_ InStrong s) else lit c s)
     ']' => case s.stack of
              ((InLink u, before) :: rest) =>
-                Right ({ prev := c } (close_ (Link u) before rest (flush s)))
+                let s' = flush s
+                in if hasAttributes s'.out
+                      then refuse n "link attributes (`=` or a closing `^` in the link text)"
+                      -- empty brackets: Asciidoctor shows the address itself
+                      else Right ({ prev := c } (close_ (Link u) before rest
+                                     (if isNil s'.out then { out := [Plain u] } s' else s')))
              _ => Right (lit c s)
     _ => case hazard s.prev c cs of
            Just w => refuse n w
