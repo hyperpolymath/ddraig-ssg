@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= AsciiDoc front end: design note and spike results
+
+Status: *spike*, not wired into the generator. Date: 2026-12-29.
+
+== API
+
+`Asciidoc.parse : String -> Either (List Problem) Document`
+
+`Document` is a neutral tree (title, then headings, paragraphs, source and
+literal blocks, bulleted and numbered lists; inline plain, bold, monospace,
+link). It has no HTML in it, so the module can become its own library. A
+generator adapts it to its own types; `Driver.idr` shows the Ddraig adapter,
+which then runs the existing accessibility decision.
+
+== Contract
+
+* The module is total (`%default total`, no escape hatches).
+* Input outside the core is a located `Problem`. It is never printed as text.
+* Accepted input renders as Asciidoctor renders it (tested, not proven).
+
+The second and third points are *tested-only*. A theorem that no input line is
+silently dropped has not been attempted.
+
+== Measured
+
+[cols="2,3",options="header"]
+|===
+|Question |Result
+|Six ECHIDNA site pages, with the top heading promoted to `= Title`
+|All accepted, all certified, 1145 of 1145 tokens match Asciidoctor
+|Hostile inputs
+|The first parser accepted 24 that rendered differently; after hardening,
+none of the cases here does
+|All `.adoc` in echidna and ddraig-ssg (186 files)
+|2 accepted, both match. The core is for web pages, not estate documents,
+which use attributes, tables and block attribute lines
+|Parse time, 2k / 20k / 200k lines
+|77 ms / 169 ms / 1.2 s (Asciidoctor, full conversion: 140 ms / 269 ms / 3.6 s)
+|Parse, certify and render, same inputs
+|0.1 s / 8.8 s / over 300 s: quadratic, in the existing render or certify code.
+Markdown builds show the same (58 KB 0.5 s, 580 KB 114 s)
+|===
+
+== casket-ssg does not need this code
+
+`casket-ssg` renders through Pandoc, and Pandoc reads AsciiDoc from 3.8.3.
+Pandoc 3.9.0.2 read all six pages; heading, list and code-block counts matched
+Asciidoctor. What the two generators can usefully share is the conformance
+corpus in `cases/`, not a library: they are in different languages.
+
+== Before this can build a site
+
+. Discover `.adoc` sources and map `:description:`, draft and template fields.
+. Heading anchors and the table of contents.
+. New diagnostic codes for `Problem`, with columns.
+. Fix the quadratic rendering.
+. In ECHIDNA: give each site page a `= Title` and promote its headings.

@@ -1,0 +1,3 @@
+= T
+
+run `a *b* c` now

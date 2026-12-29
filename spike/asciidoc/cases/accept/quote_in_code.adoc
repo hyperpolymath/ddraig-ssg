@@ -1,0 +1,3 @@
+= T
+
+run `say "hi"` now
