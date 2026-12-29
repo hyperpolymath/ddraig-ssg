@@ -1,0 +1,5 @@
+= T
+
+ifdef::x[]
+y
+endif::[]
