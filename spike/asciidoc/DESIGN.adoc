@@ -32,7 +32,7 @@ silently dropped has not been attempted.
 |Hostile inputs
 |The first parser accepted 24 that rendered differently. A review and further
 probes then found more (list continuity, nesting, backtick boundaries, blocks
-with no blank line before them, `[source]` attributes). The 64 refusals and 21
+with no blank line before them, `[source]` attributes). The 68 refusals and 30
 acceptances in `cases/` now pass; other differences may remain, and only a
 wider differential (generated input) would estimate how many
 |All `.adoc` in echidna and ddraig-ssg (186 files)
