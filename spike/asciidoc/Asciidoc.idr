@@ -155,7 +155,9 @@ text n c cs s =
       opens : Bool
       opens = not (isAlphaNum s.prev) && not (isSpace next)
   in case c of
-    '`' => Right ({ mode := Code False [], prev := c } (flush s))
+    '`' => if isAlphaNum s.prev || isSpace next || next == '`'
+              then refuse n "backtick inside a word, before a space, or doubled"
+              else Right ({ mode := Code False [], prev := c } (flush s))
     '*' => if next == '*' then refuse n "unconstrained bold `**`"
            else case s.stack of
              ((InStrong, before) :: rest) =>
@@ -184,13 +186,19 @@ finish n s =
                  ((InStrong, _) :: _) => Left (MkProblem n "unmatched `*`")
                  ((InLink _, _) :: _) => Left (MkProblem n "unterminated link text")
 
+||| What Asciidoctor will not accept straight after a closing backtick.
+joinsAfter : Char -> Bool
+joinsAfter c = isAlphaNum c || c == '"' || c == '\'' || c == '`' || c == '_'
+
 ||| One step: the new state, and how many further characters were consumed.
 ||| Not recursive, so the termination argument lives entirely in `scan`.
 step_ : Nat -> Char -> List Char -> Scan -> Either Problem (Nat, Scan)
 step_ n c cs s =
   case s.mode of
     Code True acc =>
-      if c == '+' && head_ cs == '`'
+      if c == '+' && head_ cs == '`' && joinsAfter (head_ (drop 1 cs))
+         then refuse n "closing backtick joined to what follows"
+      else if c == '+' && head_ cs == '`'
          then Right (1, { mode := Text, prev := '`' } (emit (Mono (pack (reverse acc))) s))
          else Right (0, { mode := Code True (c :: acc) } s)
     Code False acc =>
@@ -198,6 +206,8 @@ step_ n c cs s =
          && (isJust (hazard (fromMaybe '`' (head' acc)) c cs)
              || (c == '*' && not (isAlphaNum (fromMaybe '`' (head' acc))) && not (isSpace (head_ cs)) && elem '*' cs))
          then refuse n ("markup inside code; write it as `+literal+` in backticks (at '" ++ pack [c] ++ "')")
+      else if c == '`' && (joinsAfter (head_ cs) || isSpace (fromMaybe ' ' (head' acc)))
+         then refuse n "closing backtick after a space or joined to what follows"
       else if c == '`'
          then Right (0, { mode := Text, prev := c } (emit (Mono (pack (reverse acc))) s))
          else if c == '+' && isNil acc
@@ -216,6 +226,8 @@ step_ n c cs s =
     Text =>
       if c == 'l' && isPrefixOf (unpack "ink:") cs
          then Right (4, { mode := Url False [] } (flush s))
+      else if c == 'h' && isPrefixOf (unpack "ttps://") cs && isAlphaNum s.prev
+         then refuse n "URL joined to the word before it"
       else if c == 'h' && isPrefixOf (unpack "ttps://") cs
          then Right (7, { mode := Url True (reverse (unpack "https://")) } (flush s))
       else map (0,) (text n c cs s)
@@ -243,6 +255,8 @@ data Open
 record State where
   constructor MkState
   now      : Open
+  gap      : Bool                     -- the last significant line was blank
+  titled   : Bool                     -- the last significant line was the title
   attr     : Maybe (Nat, String)      -- a pending [source,..] or [arabic]
   heading  : Maybe (List Inline)
   blocks   : List Block               -- reversed
@@ -295,9 +309,15 @@ headingOf l = go 0 (unpack l)
 sourceLang : String -> Maybe String
 sourceLang a = case stripPrefix "[source," a of
   Just r => case reverse (unpack r) of
-              (']' :: l) => Just (pack (reverse l))
+              (']' :: l) =>
+                let g = trim (pack (reverse l))
+                in if g /= "" && all langChar (unpack g) then Just g else Nothing
               _ => Nothing
   Nothing => Nothing
+  where
+    -- a language name only: further attributes (`subs=`, roles) change rendering
+    langChar : Char -> Bool
+    langChar c = isAlphaNum c || c == '-' || c == '_' || c == '+' || c == '#'
 
 ||| Block syntax that the core rejects, by how its line starts.
 rejected : String -> Maybe String
@@ -330,25 +350,99 @@ rejected l =
       (_ :: _, '.' :: ' ' :: _) => True
       _ => False
 
+||| A paragraph, or a list with no blank line yet, is still being read, so
+||| Asciidoctor would treat many block starts here as more of the same text.
+busy : State -> Bool
+busy s = case s.now of
+  InPara _ _ => True
+  InList _ _ _ => not s.gap
+  _ => False
+
+needBlank : Nat -> String -> State -> State
+needBlank n what s =
+  if busy s then problem n ("add a blank line before this " ++ what) s else s
+
 item : Bool -> Nat -> String -> State -> State
 item ord n t s =
   if isPrefixOf "[ ] " t || isPrefixOf "[x] " t || isPrefixOf "[*] " t
      then problem n "unsupported: checklist" (close s)
   else case s.now of
-  InList o start its =>
-    if o == ord then { now := InList o start ((n, [t]) :: its), attr := Nothing } s
-    else let s' = close s in { now := InList ord n [(n, [t])], attr := Nothing } s'
-  _ => let s' = close s in { now := InList ord n [(n, [t])], attr := Nothing } s'
+    InList o start its =>
+      if o == ord then { now := InList o start ((n, [t]) :: its), gap := False, attr := Nothing } s
+      else problem n "unsupported: nested list (a different marker inside a list)" (close s)
+    InPara _ _ =>
+      let s' = close (needBlank n "list" s)
+      in { now := InList ord n [(n, [t])], gap := False, attr := Nothing } s'
+    _ => { now := InList ord n [(n, [t])], gap := False, attr := Nothing } s
 
 plain : Nat -> String -> State -> State
-plain n l s = case s.now of
+plain n l s0 =
+  -- after a blank line, plain text ends a list
+  let s = case s0.now of
+            InList _ _ _ => if s0.gap then close s0 else s0
+            _ => s0
+  in case s.now of
   InPara start ls => { now := InPara start (trim l :: ls) } s
   InList o start ((m, ls) :: its) => { now := InList o start ((m, trim l :: ls) :: its) } s
-  _ => { now := InPara n [trim l] } s
+  _ => { now := InPara n [trim l], gap := False } s
 
 isIdle : Open -> Bool
 isIdle None = True
 isIdle _ = False
+
+||| `----` and `....` blocks lose surrounding blank lines, as in Asciidoctor.
+blockText : List String -> String
+blockText rev =
+  let ordered = reverse (dropWhile (== "") rev)
+  in fastConcat (map (++ "\n") (dropWhile (== "") ordered))
+
+||| A line made of one repeated punctuation mark: a delimiter, a break, or the
+||| underline of a two-line heading.
+underline : String -> Bool
+underline l = case unpack l of
+  (c :: d :: cs) => elem c (unpack "=-~^+*_.") && all (== c) (d :: cs)
+  _ => False
+
+||| A non-blank line outside a delimited block.
+line_ : Nat -> String -> String -> State -> State
+line_ n raw l s =
+  if l == "----" || l == "...." then
+    let s' = close (needBlank n "block" s)
+        lang = maybe Nothing (sourceLang . snd) s'.attr
+    in { now := InDelim l n lang [], attr := Nothing, gap := False } s'
+  else if underline l && not (isPrefixOf ".. " l) then
+    problem n ("unsupported: delimited block, break or heading underline `" ++ l ++ "`") (close s)
+  else if isJust (sourceLang l) || l == "[arabic]" then
+    { attr := Just (n, l), gap := False } (close (needBlank n "attribute line" s))
+  else case headingOf l of
+    Just (S Z, t) =>
+      if isNothing s.heading && isNil s.blocks && isNothing s.attr && not (busy s)
+         then withInline n t (\is => { heading := Just is, titled := True }) (close s)
+         else problem n "a second or late `= Title`" (close s)
+    Just (k, t) =>
+      if k <= 6 then
+        let s' = close (needBlank n "heading" s)
+        in { gap := False } (withInline n t (\is => add (Heading k is)) s')
+      else problem n "heading deeper than six" (close s)
+    Nothing => case (stripPrefix "* " l, stripPrefix ". " l) of
+      (Just t, _) => item False n t s
+      (_, Just t) => item True n t s
+      _ => if isSuffixOf " +" l then problem n "unsupported: hard line break" (close s)
+           else if not (busy s) && (isPrefixOf " " raw || isPrefixOf "\t" raw)
+             then problem n "unsupported: indented literal paragraph" (close s)
+           else case rejected l of
+             Just w => problem n ("unsupported: " ++ w) (close s)
+             Nothing => plain n l s
+
+||| A `[source,..]` or `[arabic]` line must be directly followed by its block.
+owed : Nat -> String -> State -> State
+owed n l s = case s.attr of
+  Nothing => s
+  Just (m, a) =>
+    let met : Bool
+        met = if a == "[arabic]" then isPrefixOf ". " l else l == "----"
+    in if met then s
+       else { attr := Nothing } (problem m ("`" ++ a ++ "` is not directly followed by its block") s)
 
 step : State -> (Nat, String) -> State
 step s (n, raw) =
@@ -356,37 +450,29 @@ step s (n, raw) =
   case s.now of
     InDelim d start lang acc =>
       if l == d
-         then let code = fastConcat (map (++ "\n") (reverse acc))
+         then let code = blockText acc
                   blk = maybe (if d == "...." then Literal code else Source "" code)
                               (\g => Source g code) lang
-              in add blk ({ now := None } s)
-         else { now := InDelim d start lang (raw :: acc) } s
+              in add blk ({ now := None, gap := False } s)
+         else { now := InDelim d start lang (l :: acc) } s
     _ =>
       -- A line comment is dropped, as Asciidoctor does. `////` blocks are not supported.
-      if isPrefixOf "//" raw && not (isPrefixOf "///" raw) then s
-      else if l == "" then close s
-      else if l == "----" || l == "...." then
-        let s' = close s
-            lang = maybe Nothing (sourceLang . snd) s'.attr
-        in { now := InDelim l n lang [], attr := Nothing } s'
-      else if isJust (sourceLang l) || l == "[arabic]" then { attr := Just (n, l) } (close s)
-      else case headingOf l of
-        Just (S Z, t) =>
-          if isNothing s.heading && isNil s.blocks && not (isJust s.attr)
-             then withInline n t (\is => { heading := Just is }) (close s)
-             else problem n "a second `= Title`" (close s)
-        Just (k, t) =>
-          if k <= 6 then withInline n t (\is => add (Heading k is)) (close s)
-          else problem n "heading deeper than six" (close s)
-        Nothing => case (stripPrefix "* " l, stripPrefix ". " l) of
-          (Just t, _) => item False n t s
-          (_, Just t) => item True n t s
-          _ => if isSuffixOf " +" l then problem n "unsupported: hard line break" (close s)
-               else if isIdle s.now && (isPrefixOf " " raw || isPrefixOf "\t" raw)
-                 then problem n "unsupported: indented literal paragraph" (close s)
-               else case rejected l of
-                 Just w => problem n ("unsupported: " ++ w) (close s)
-                 Nothing => plain n l s
+      -- After a blank line it also ends a list: that is how two lists are kept apart.
+      if isPrefixOf "//" raw && not (isPrefixOf "///" raw)
+         then (case s.now of
+                 InList _ _ _ => if s.gap then close s else s
+                 _ => s)
+      else if l == "" then
+        let s' = owed n l ({ titled := False } s)
+        in case s'.now of
+             InList _ _ _ => { gap := True } s'
+             _ => { gap := True } (close s')
+      else
+        let s' = owed n l s
+            s'' = if s'.titled
+                     then { titled := False } (problem n "add a blank line after the `= Title` line" s')
+                     else s'
+        in line_ n raw l s''
 
 number : Nat -> List String -> List (Nat, String)
 number _ [] = []
@@ -403,11 +489,12 @@ splitLines acc (c :: cs) = splitLines (c :: acc) cs
 export
 parse : String -> Either (List Problem) Document
 parse src =
-  let s0 = MkState None Nothing Nothing [] []
+  let s0 = MkState None True False Nothing Nothing [] []
       s1 = close (foldl step s0 (number 1 (splitLines [] (unpack src))))
-      s2 = case s1.now of
-             InDelim d start _ _ => problem start ("unterminated `" ++ d ++ "` block") s1
-             _ => s1
+      s1' = owed 0 "" s1
+      s2 = case s1'.now of
+             InDelim d start _ _ => problem start ("unterminated `" ++ d ++ "` block") s1'
+             _ => s1'
       s3 = case s2.heading of
              Nothing => problem 1 "no `= Title` line" s2
              Just _ => s2
