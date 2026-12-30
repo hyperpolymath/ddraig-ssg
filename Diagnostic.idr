@@ -509,7 +509,7 @@ summary ds =
 export
 renderAll : (sourceOf : String -> Maybe String) -> List Diagnostic -> String
 renderAll sourceOf ds =
-  concat (intersperse "\n" (map (\d => render (d.file >>= sourceOf) d) (sortBy order ds)))
+  fastConcat (intersperse "\n" (map (\d => render (d.file >>= sourceOf) d) (sortBy order ds)))
   where
     key : Diagnostic -> (String, Nat, Nat)
     key d = (fromMaybe "" d.file, maybe 0 line d.pos, maybe 0 col d.pos)
