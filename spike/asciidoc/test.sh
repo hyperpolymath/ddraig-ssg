@@ -8,7 +8,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp "$here/../../Html.idr" "$here/../../Attest.idr" "$here/Asciidoc.idr" "$work/"
+cp "$here/../../Html.idr" "$here/../../Attest.idr" "$here/Asciidoc.idr" "$here/AsciidocHtml.idr" "$work/"
 cp "$here/Driver.idr" "$work/Main.idr"
 (cd "$work" && idris2 --check Asciidoc.idr && idris2 Main.idr -o adoc-spike)
 tool="$work/build/exec/adoc-spike"
