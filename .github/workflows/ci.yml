@@ -32,7 +32,7 @@ jobs:
         run: ./build/exec/ddraig --version
       - name: Type-check typed HTML core (proof O2 + alt-presence)
         run: idris2 --check Html.idr
-      - name: A caller that imports only Html can build void elements
+      - name: A caller that imports only Html can build void elements and images
         run: idris2 --check HtmlCaller.idr
       - name: Type-check the AsciiDoc parser (total) and its HTML adapter
         run: |

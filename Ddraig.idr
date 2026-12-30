@@ -1757,6 +1757,12 @@ testAttest = do
   case mkAlt "   " of
     Nothing => putStrLn "OK: whitespace-only alt text rejected"
     Just _  => do putStrLn "FAIL: whitespace-only alt text accepted"; exitFailure
+  case mkAlt "\x2003\x3000" of
+    Nothing => putStrLn "OK: Unicode-space-only alt text rejected"
+    Just _  => do putStrLn "FAIL: Unicode-space-only alt text accepted"; exitFailure
+  case mkAlt "\x200B\x200C\x200D\x2060\xFEFF" of
+    Nothing => putStrLn "OK: zero-width-only alt text rejected"
+    Just _  => do putStrLn "FAIL: zero-width-only alt text accepted"; exitFailure
   -- images: described and {.decorative} certify; no alt without the marker does not
   let labelled = parseMarkdownFull "# One\n\n![A red dragon](d.png) and ![](rule.png){.decorative}\n"
   let unlabelled = parseMarkdownFull "# One\n\n![](d.png)\n"
