@@ -203,6 +203,7 @@ src/
 ./build/exec/ddraig test-state       # also -markdown, -frontmatter, -full, -attest, -diagnostics
 sh tests/golden.sh                   # compare output with tests/golden/
 sh tests/golden.sh --update          # after an intended output change; review the diff
+sh tests/scaling.sh                  # build time stays linear in page size and count (not run by CI)
 ----
 
 `tests/golden.sh` compares, byte for byte, the output of each `test-*`

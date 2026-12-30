@@ -9,6 +9,7 @@ module Ddraig
 import Data.List
 import Data.List1
 import Data.Maybe
+import Data.SortedMap
 import Data.String
 import System
 import System.Clock
@@ -84,8 +85,10 @@ strSplitOn delim str = go (unpack str) [] []
          then go xs [] (pack (reverse acc) :: result)
          else go xs (x :: acc) result
 
+-- Join many strings with `fastConcat`, never `concat`/`concatMap`: compiled,
+-- those are a left fold of `++`, which is quadratic (see Html.idr).
 strEscape : String -> String
-strEscape s = concat (map esc (unpack s))
+strEscape s = fastConcat (map esc (unpack s))
   where
     esc : Char -> String
     esc '<' = "&lt;"
@@ -100,7 +103,7 @@ strEscape s = concat (map esc (unpack s))
 -- title would otherwise be expanded by a later step, and stripPlaceholders
 -- would delete `{{...}}` text from titles and menu names.
 braceSafe : String -> String
-braceSafe s = concat (map (\c => if c == '{' then "&#123;" else singleton c) (unpack s))
+braceSafe s = fastConcat (map (\c => if c == '{' then "&#123;" else singleton c) (unpack s))
 
 tplEscape : String -> String
 tplEscape = braceSafe . strEscape
@@ -119,13 +122,15 @@ strReplace hay needle rep =
   if needle == "" then hay
   else pack (go (unpack hay))
   where
-    nlen : Nat
-    nlen = length needle
+    -- match on the list: packing the rest of `hay` at every position would
+    -- make this quadratic
+    pat : List Char
+    pat = unpack needle
     go : List Char -> List Char
     go [] = []
     go cs@(c :: rest) =
-      if isPrefixOf needle (pack cs)
-         then unpack rep ++ go (drop nlen cs)
+      if isPrefixOf pat cs
+         then unpack rep ++ go (drop (length pat) cs)
          else c :: go rest
 
 -- Slugify heading text into an id (lowercase, alnum + dashes).
@@ -233,7 +238,7 @@ inlineNodes text = go (unpack text) []
         goS : List Char -> List Char -> Maybe (List Char, List Char)
         goS [] _ = Nothing
         goS rest@(c :: more) acc =
-          if isPrefixOf (pack delim) (pack rest)
+          if isPrefixOf delim rest
              then Just (reverse acc, drop (length delim) rest)
              else goS more (c :: acc)
     -- read a balanced "[..]" then "(..)" for links/images.
@@ -424,9 +429,7 @@ stripQuote : String -> String
 stripQuote l = trim (strDropPrefix ">" (trim l))
 
 joinSpace : List String -> String
-joinSpace []        = ""
-joinSpace [x]       = x
-joinSpace (x :: xs) = x ++ " " ++ joinSpace xs
+joinSpace xs = fastConcat (intersperse " " xs)
 
 -- Does a line continue a paragraph? (False at blanks and every block starter.)
 isParaLine : String -> Bool
@@ -490,7 +493,7 @@ mutual
   parseFence l ls =
     let lang = trim (strDropPrefix "```" (trim l))
         (code, rest) = break (\x => isFence (trim x)) ls
-        content = concatMap (\c => c ++ "\n") code
+        content = fastConcat (map (\c => c ++ "\n") code)
         attrs = if lang == "" then [] else [("class", "language-" ++ lang)]
     in (preBlock [Elem "code" attrs [Text content]], drop 1 rest)
 
@@ -555,7 +558,7 @@ buildToc : List Heading -> String
 buildToc [] = ""
 buildToc hs =
   "<nav class=\"toc\"><ul>\n"
-    ++ concat (map item hs)
+    ++ fastConcat (map item hs)
     ++ "</ul></nav>\n"
   where
     item : Heading -> String
@@ -778,9 +781,9 @@ stripPlaceholders s = pack (go (unpack s))
     go : List Char -> List Char
     go [] = []
     go cs@(c :: rest) =
-      if isPrefixOf "{{content}}" (pack cs)
+      if isPrefixOf (unpack "{{content}}") cs
          then unpack "{{content}}" ++ go (drop 11 cs)
-      else if isPrefixOf "{{" (pack cs)
+      else if isPrefixOf ['{', '{'] cs
          then go (afterClose (drop 2 cs))
       else c :: go rest
 
@@ -801,7 +804,7 @@ defaultMenu = [MkMenuItem "Home" "/"]
 -- A menu's list items, through the typed Html core. A url starting with "/"
 -- (but not "//") is inside the site, so the root goes in front of it.
 renderMenu : (root : String) -> List MenuItem -> String
-renderMenu root items = concat (intersperse "\n        " (map (render . item) items))
+renderMenu root items = fastConcat (intersperse "\n        " (map (render . item) items))
   where
     href : String -> String
     href u = if strHasPrefix "/" u && not (strHasPrefix "//" u) then root ++ u else u
@@ -838,16 +841,24 @@ applyTemplate template fm pv htmlContent tocHtml =
 -- ----------------------------------------------------------------------------
 
 -- Print diagnostics on stderr, quoting the source line of any that point into
--- a readable file.
+-- a readable file. Each file is read once; a sorted map keeps both that check
+-- and the later lookups logarithmic, so a site where every page fails does not
+-- take quadratic time.
 report : HasIO io => List Diagnostic -> io ()
 report ds = do
-  srcs <- traverse load (nub (mapMaybe diagFile ds))
+  srcs <- load empty (mapMaybe diagFile ds)
   -- progress written so far comes first, even when stdout is a buffered pipe
   fflush stdout
   ignore (fPutStr stderr (renderAll (\f => join (lookup f srcs)) ds))
   where
-    load : String -> io (String, Maybe String)
-    load f = do r <- readFile f; pure (f, either (const Nothing) Just r)
+    load : SortedMap String (Maybe String) -> List String
+        -> io (SortedMap String (Maybe String))
+    load seen [] = pure seen
+    load seen (f :: fs) = case lookup f seen of
+      Just _ => load seen fs
+      Nothing => do
+        r <- readFile f
+        load (insert f (either (const Nothing) Just r) seen) fs
 
 -- Report problems, then a one-line verdict, and exit with status 1.
 failWith : HasIO io => (verdict : String) -> List Diagnostic -> io a
@@ -1013,7 +1024,7 @@ resolvePartials src tpl = go tpl 64
         findInclude : List Char -> List Char -> Maybe (String, String, String)
         findInclude [] _ = Nothing
         findInclude cs@(c :: more) acc =
-          if isPrefixOf "{{>" (pack cs)
+          if isPrefixOf ['{', '{', '>'] cs
              then let afterMark = drop 3 cs
                   in case break (== '}') afterMark of
                        (nameChars, ('}' :: '}' :: rest)) =>
@@ -1378,7 +1389,7 @@ currentUtcDate = map (map toDate) buildEpochSeconds
 -- sitemap.xml (locs are absolute when a base URL is supplied)
 genSitemap : HasIO io => (base : String) -> (out : String) -> List Page -> io ()
 genSitemap base out pages = do
-  let urls = concatMap entry pages
+  let urls = fastConcat (map entry pages)
   let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             ++ "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
             ++ urls
@@ -1405,7 +1416,7 @@ genFeed base out now siteTitle pages = do
   let siteName = case filter (/= "") (maybe [] pure siteTitle ++ map (\pg => pg.fm.brand) pages) of
                    (b :: _) => b
                    []       => "Ddraig Site"
-  let entries = concatMap (entry feedUpdated) pages
+  let entries = fastConcat (map (entry feedUpdated) pages)
   let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             ++ "<feed xmlns=\"http://www.w3.org/2005/Atom\">\n"
             ++ "  <title>" ++ strEscape siteName ++ "</title>\n"
@@ -1434,7 +1445,7 @@ genFeed base out now siteTitle pages = do
 -- Full build command.
 -- Escape a string for embedding inside a JSON string literal.
 jsonEsc : String -> String
-jsonEsc s = concat (map e (unpack s))
+jsonEsc s = fastConcat (map e (unpack s))
   where
     e : Char -> String
     e '"'  = "\\\""
@@ -1449,12 +1460,12 @@ jsonEsc s = concat (map e (unpack s))
 writeAttestation : HasIO io => (base : String) -> (out : String) -> (now : String)
                 -> List PageResult -> io ()
 writeAttestation base out now results = do
-  let entries = concat (intersperse ",\n" (map entryJson results))
+  let entries = fastConcat (intersperse ",\n" (map entryJson results))
   let json = "{\n"
           ++ "  \"generator\": \"Ddraig SSG " ++ ddraigVersion ++ "\",\n"
           ++ "  \"generated\": \"" ++ now ++ "T00:00:00Z\",\n"
           ++ "  \"scope\": \"decidable WCAG subset (typed content tree; raw HTML blocks are not inspected)\",\n"
-          ++ "  \"predicates\": [" ++ concat (intersperse ", " (map (\p => "\"" ++ p ++ "\"") certifiedPredicates)) ++ "],\n"
+          ++ "  \"predicates\": [" ++ fastConcat (intersperse ", " (map (\p => "\"" ++ p ++ "\"") certifiedPredicates)) ++ "],\n"
           ++ "  \"pages\": [\n" ++ entries ++ "\n  ]\n"
           ++ "}\n"
   let dst = joinPath out ".well-known/accessibility-attestation.json"
@@ -1468,7 +1479,7 @@ writeAttestation base out now results = do
         ++ "\", \"certified\": " ++ (if r.certified then "true" else "false")
         ++ ", \"unchecked_raw_html_blocks\": " ++ show r.rawBlocks
         ++ ", \"violations\": ["
-        ++ concat (intersperse ", " (map (\v => "\"" ++ jsonEsc v ++ "\"") r.violations))
+        ++ fastConcat (intersperse ", " (map (\v => "\"" ++ jsonEsc v ++ "\"") r.violations))
         ++ "]}"
 
 -- Report a mistake on the command line, and exit with status 2.
@@ -1615,7 +1626,7 @@ buildSite src out cliBase = do
        writeAttestation base out now results
        putStrLn ("Done. " ++ show (length pages) ++ " page(s) built.")
        -- images without alt: located errors (each page is also uncertified)
-       let imgDiags = concatMap (.imageDiags) results
+       let imgDiags = results >>= (.imageDiags)
        when (not (null imgDiags)) $ report imgDiags
        let failed = filter (\r => not r.certified) results
        when (not (null failed)) $ do

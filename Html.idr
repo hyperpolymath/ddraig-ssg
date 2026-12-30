@@ -100,47 +100,80 @@ data Html : Type where
 -- Rendering (total)
 -- ============================================================================
 
-escape : String -> String
-escape s = concat (map esc (unpack s))
-  where
-    esc : Char -> String
-    esc '<' = "&lt;"
-    esc '>' = "&gt;"
-    esc '&' = "&amp;"
-    esc '"' = "&quot;"
-    esc c   = singleton c
+-- Rendering works on characters, in accumulator style: `renderOnto h k` is the
+-- characters of `h` followed by `k`. Nothing is ever appended to the end of
+-- something already built, so the cost is linear in the output, and `pack` runs
+-- once. `pack` is used on purpose: it still reduces in types (so the bytes can
+-- be stated in proofs, see `exampleBytes`) and it compiles to a linear
+-- primitive. Do not use `concat`/`concatMap` to join strings: in compiled code
+-- they are a left fold of `++`, which is quadratic.
 
-renderAttr : Attr -> String
-renderAttr (k, v) = " " ++ escape k ++ "=\"" ++ escape v ++ "\""
+public export
+escapeOnto : List Char -> List Char -> List Char
+escapeOnto []          k = k
+escapeOnto ('<' :: cs) k = '&' :: 'l' :: 't' :: ';' :: escapeOnto cs k
+escapeOnto ('>' :: cs) k = '&' :: 'g' :: 't' :: ';' :: escapeOnto cs k
+escapeOnto ('&' :: cs) k = '&' :: 'a' :: 'm' :: 'p' :: ';' :: escapeOnto cs k
+escapeOnto ('"' :: cs) k = '&' :: 'q' :: 'u' :: 'o' :: 't' :: ';' :: escapeOnto cs k
+escapeOnto (c   :: cs) k = c :: escapeOnto cs k
 
--- `render` and `renderForest` are mutually recursive over the rose tree. The
--- recursion is structural (children are subterms), so the totality checker
--- accepts it without `assert_total` -- which matters: an `assert_total` here
--- would forfeit the very property this module exists to demonstrate.
+-- `s`, escaped, followed by `k`.
+public export
+escOnto : String -> List Char -> List Char
+escOnto s k = escapeOnto (unpack s) k
+
+-- `s`, as it is, followed by `k`.
+public export
+strOnto : String -> List Char -> List Char
+strOnto s k = unpack s ++ k
+
+public export
+attrsOnto : List Attr -> List Char -> List Char
+attrsOnto []               k = k
+attrsOnto ((n, v) :: rest) k =
+  ' ' :: escOnto n (strOnto "=\"" (escOnto v ('"' :: attrsOnto rest k)))
+
+-- `renderOnto` and `renderForestOnto` are mutually recursive over the rose
+-- tree. The recursion is structural (children are subterms), so the totality
+-- checker accepts it without `assert_total` -- which matters: an `assert_total`
+-- here would forfeit the very property this module exists to demonstrate.
 mutual
-  ||| Render an HTML fragment to a String. TOTAL.
   public export
-  render : Html -> String
-  render (Text s) = escape s
-  render (Raw s)  = s
-  render (Img src alt) =
-    "<img src=\"" ++ escape src ++ "\" alt=\"" ++ escape (altText alt) ++ "\" />"
-  render (DecorativeImg src) =
-    "<img src=\"" ++ escape src ++ "\" alt=\"\" />"
-  render (UnlabelledImg src) =
-    "<img src=\"" ++ escape src ++ "\" />"
-  render (Void tag attrs) =
-    "<" ++ escape tag ++ concat (map renderAttr attrs) ++ " />"
-  render (Elem tag attrs kids) =
-    "<" ++ escape tag ++ concat (map renderAttr attrs) ++ ">"
-      ++ renderForest kids
-      ++ "</" ++ escape tag ++ ">"
+  renderOnto : Html -> List Char -> List Char
+  renderOnto (Text s) k = escOnto s k
+  renderOnto (Raw s)  k = strOnto s k
+  renderOnto (Img src alt) k =
+    strOnto "<img src=\"" (escOnto src
+      (strOnto "\" alt=\"" (escOnto (altText alt) (strOnto "\" />" k))))
+  renderOnto (DecorativeImg src) k =
+    strOnto "<img src=\"" (escOnto src (strOnto "\" alt=\"\" />" k))
+  renderOnto (UnlabelledImg src) k =
+    strOnto "<img src=\"" (escOnto src (strOnto "\" />" k))
+  renderOnto (Void tag attrs) k =
+    '<' :: escOnto tag (attrsOnto attrs (strOnto " />" k))
+  renderOnto (Elem tag attrs kids) k =
+    '<' :: escOnto tag (attrsOnto attrs ('>' ::
+      renderForestOnto kids (strOnto "</" (escOnto tag ('>' :: k)))))
 
-  ||| Render a list of fragments in order. TOTAL.
   public export
-  renderForest : List Html -> String
-  renderForest []        = ""
-  renderForest (h :: hs) = render h ++ renderForest hs
+  renderForestOnto : List Html -> List Char -> List Char
+  renderForestOnto []        k = k
+  renderForestOnto (h :: hs) k = renderOnto h (renderForestOnto hs k)
+
+public export
+renderDocOnto : List Html -> List Char
+renderDocOnto []        = []
+renderDocOnto (b :: bs) = renderOnto b ('\n' :: renderDocOnto bs)
+
+||| Render an HTML fragment to a String. TOTAL.
+public export
+render : Html -> String
+render h = pack (renderOnto h [])
+
+||| Render a list of fragments in order. TOTAL.
+public export
+renderForest : List Html -> String
+renderForest hs = pack (renderForestOnto hs [])
 
 ||| Render a list of block nodes as a document body: each block rendered and
 ||| followed by a newline. The canonical body string for a `List Html`; shared
@@ -148,8 +181,7 @@ mutual
 ||| witness is over exactly the bytes that are written.
 public export
 renderDoc : List Html -> String
-renderDoc []        = ""
-renderDoc (b :: bs) = render b ++ "\n" ++ renderDoc bs
+renderDoc bs = pack (renderDocOnto bs)
 
 ||| A code block. A `pre` scrolls sideways when a line is long, so it takes
 ||| keyboard focus (WCAG 2.1.1).
@@ -170,6 +202,13 @@ exampleOk =
     [ Img "/dragon.png" (MkAlt "A red dragon breathing fire")
     , Elem "figcaption" [] [ Text "Ddraig -- types that breathe fire" ]
     ]
+
+-- The rendered bytes, checked at compile time: nesting, attributes, escaping
+-- and the newline after each block. (This fails to compile if rendering stops
+-- reducing in types.)
+exampleBytes : renderDoc [Elem "p" [("title", "a\"b")] [Text "a<b & c>d"], Void "hr" []]
+             = "<p title=\"a&quot;b\">a&lt;b &amp; c&gt;d</p>\n<hr />\n"
+exampleBytes = Refl
 
 -- The counterexample below is left in a comment ON PURPOSE: it does NOT
 -- type-check, which is the whole point of this module.
