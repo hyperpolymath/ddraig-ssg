@@ -13,7 +13,7 @@ import { norm } from "./norm.js";
 const [work, seedArg, rounds, perRound = "2000", ...seedFiles] = process.argv.slice(2);
 // real documents to mutate: the accepted cases and any files given
 const seeds = [
-  ...[...new Bun.Glob("cases/accept/*.adoc").scanSync(import.meta.dir)].sort().map((p) => `${import.meta.dir}/${p}`),
+  ...[...new Bun.Glob("cases/accept/*.adoc").scanSync(import.meta.dir)].sort((a, b) => Number(a > b) - Number(a < b)).map((p) => `${import.meta.dir}/${p}`),
   ...seedFiles,
 ].map((p) => readFileSync(p, "utf8"));
 const run = (process.env.RUN ?? "").split(" ").filter(Boolean);
