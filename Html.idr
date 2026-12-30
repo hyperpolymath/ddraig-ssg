@@ -33,15 +33,23 @@ import Data.String
 -- Alt text: non-empty by construction
 -- ============================================================================
 
+||| Has this string a character that is not whitespace, that is, is
+||| `trim s /= ""`? It uses the Prelude only: `Data.String`'s `trim` does not
+||| reduce in a module that has not imported it, so a caller of `MkAlt` that
+||| imports only `Html` could not solve the proof.
+public export
+isNonBlank : String -> Bool
+isNonBlank s = any (not . isSpace) (unpack s)
+
 ||| Alternative text for an image. `MkAlt` is inhabited only when its argument
-||| is statically non-blank: the erased `So (trim text /= "")` witness carries
+||| is statically non-blank: the erased `So (isNonBlank text)` witness carries
 ||| the proof and costs nothing at runtime. `MkAlt ""` and `MkAlt "   "` do not
-||| type-check, because `So (trim "   " /= "")` = `So False` is uninhabited.
+||| type-check, because `So (isNonBlank "   ")` = `So False` is uninhabited.
 ||| (Requiring only `text /= ""` would let whitespace-only alt through, which a
 ||| screen reader announces as nothing.)
 public export
 data Alt : Type where
-  MkAlt : (text : String) -> {auto 0 prf : So (trim text /= "")} -> Alt
+  MkAlt : (text : String) -> {auto 0 prf : So (isNonBlank text)} -> Alt
 
 ||| Recover the underlying text (total).
 public export
@@ -56,7 +64,7 @@ public export
 mkAlt : String -> Maybe Alt
 mkAlt raw =
   let t = trim raw in
-  case choose (trim t /= "") of
+  case choose (isNonBlank t) of
     Left  prf => Just (MkAlt t {prf})
     Right _   => Nothing
 
@@ -255,6 +263,16 @@ failing "Can't find an implementation for So"
 failing "Can't find an implementation for So"
   voidHeading : Html
   voidHeading = Void "H1" []
+
+-- Blank alt text cannot be written. (`mkAlt`'s refusal is checked at run time
+-- by `ddraig test-attest`.)
+failing "Can't find an implementation for So"
+  altEmpty : Alt
+  altEmpty = MkAlt ""
+
+failing "Can't find an implementation for So"
+  altWhitespace : Alt
+  altWhitespace = MkAlt " \t\r\n "
 
 -- The counterexample below is left in a comment ON PURPOSE: it does NOT
 -- type-check, which is the whole point of this module.
