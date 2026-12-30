@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= Dragons & *types*
+
+A paragraph with `+--port+`, *bold text* and a
+link:/guide/start.html[guide]. See https://example.org/a.b, then stop.
+
+== Lists
+
+. first
+
+. second
+
+Then, unordered:
+
+* one
+* two
+still two
+
+== Code
+
+[source,bash]
+----
+echo "<not markup>"
+
+    indented
+----
+
+....
+literal *stays*
+....

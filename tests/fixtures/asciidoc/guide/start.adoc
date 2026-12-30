@@ -1,0 +1,8 @@
+// an SPDX line may come before the front matter
+---
+description: Where to begin
+date: 2026-06-22
+---
+= Start here
+
+Body.

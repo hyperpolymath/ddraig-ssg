@@ -79,6 +79,8 @@ build_site() {
 build_site config          fixtures/config
 build_site config-cli-base fixtures/config https://cli.example
 build_site braces          fixtures/braces
+# AsciiDoc pages beside a Markdown page; a draft is skipped unread
+build_site asciidoc        fixtures/asciidoc https://example.org
 
 # run_case NAME COMMAND...: run COMMAND in the scratch directory and record it.
 run_case() {
@@ -107,6 +109,7 @@ run_case validate-config-nickel  "$D" validate-config fixtures/config-nickel/ddr
 run_case toml-lists              "$D" validate-config fixtures/toml-lists/ddraig.toml
 run_case template-vars          "$D" build fixtures/template-vars out
 run_case data-broken            "$D" build fixtures/data-broken out
+run_case asciidoc-unsupported   "$D" build fixtures/asciidoc-broken out
 run_case images-missing-alt     "$D" build fixtures/images out
 
 sh tests/build-integrity.sh "$D"

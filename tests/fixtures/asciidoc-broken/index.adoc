@@ -1,0 +1,9 @@
+= Broken
+
+Some text.
+
+|===
+| a table
+|===
+
+An arrow a -> b.
