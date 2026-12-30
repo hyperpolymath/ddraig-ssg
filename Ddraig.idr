@@ -82,8 +82,10 @@ strSplitOn delim str = go (unpack str) [] []
          then go xs [] (pack (reverse acc) :: result)
          else go xs (x :: acc) result
 
+-- Join many strings with `fastConcat`, never `concat`/`concatMap`: compiled,
+-- those are a left fold of `++`, which is quadratic (see Html.idr).
 strEscape : String -> String
-strEscape s = concat (map esc (unpack s))
+strEscape s = fastConcat (map esc (unpack s))
   where
     esc : Char -> String
     esc '<' = "&lt;"
@@ -98,7 +100,7 @@ strEscape s = concat (map esc (unpack s))
 -- title would otherwise be expanded by a later step, and stripPlaceholders
 -- would delete `{{...}}` text from titles and menu names.
 braceSafe : String -> String
-braceSafe s = concat (map (\c => if c == '{' then "&#123;" else singleton c) (unpack s))
+braceSafe s = fastConcat (map (\c => if c == '{' then "&#123;" else singleton c) (unpack s))
 
 tplEscape : String -> String
 tplEscape = braceSafe . strEscape
@@ -117,13 +119,15 @@ strReplace hay needle rep =
   if needle == "" then hay
   else pack (go (unpack hay))
   where
-    nlen : Nat
-    nlen = length needle
+    -- match on the list: packing the rest of `hay` at every position would
+    -- make this quadratic
+    pat : List Char
+    pat = unpack needle
     go : List Char -> List Char
     go [] = []
     go cs@(c :: rest) =
-      if isPrefixOf needle (pack cs)
-         then unpack rep ++ go (drop nlen cs)
+      if isPrefixOf pat cs
+         then unpack rep ++ go (drop (length pat) cs)
          else c :: go rest
 
 -- Slugify heading text into an id (lowercase, alnum + dashes).
@@ -231,7 +235,7 @@ inlineNodes text = go (unpack text) []
         goS : List Char -> List Char -> Maybe (List Char, List Char)
         goS [] _ = Nothing
         goS rest@(c :: more) acc =
-          if isPrefixOf (pack delim) (pack rest)
+          if isPrefixOf delim rest
              then Just (reverse acc, drop (length delim) rest)
              else goS more (c :: acc)
     -- read a balanced "[..]" then "(..)" for links/images.
@@ -422,9 +426,7 @@ stripQuote : String -> String
 stripQuote l = trim (strDropPrefix ">" (trim l))
 
 joinSpace : List String -> String
-joinSpace []        = ""
-joinSpace [x]       = x
-joinSpace (x :: xs) = x ++ " " ++ joinSpace xs
+joinSpace xs = fastConcat (intersperse " " xs)
 
 -- Does a line continue a paragraph? (False at blanks and every block starter.)
 isParaLine : String -> Bool
@@ -488,7 +490,7 @@ mutual
   parseFence l ls =
     let lang = trim (strDropPrefix "```" (trim l))
         (code, rest) = break (\x => isFence (trim x)) ls
-        content = concatMap (\c => c ++ "\n") code
+        content = fastConcat (map (\c => c ++ "\n") code)
         attrs = if lang == "" then [] else [("class", "language-" ++ lang)]
     in (Elem "pre" [] [Elem "code" attrs [Text content]], drop 1 rest)
 
@@ -553,7 +555,7 @@ buildToc : List Heading -> String
 buildToc [] = ""
 buildToc hs =
   "<nav class=\"toc\"><ul>\n"
-    ++ concat (map item hs)
+    ++ fastConcat (map item hs)
     ++ "</ul></nav>\n"
   where
     item : Heading -> String
@@ -774,9 +776,9 @@ stripPlaceholders s = pack (go (unpack s))
     go : List Char -> List Char
     go [] = []
     go cs@(c :: rest) =
-      if isPrefixOf "{{content}}" (pack cs)
+      if isPrefixOf (unpack "{{content}}") cs
          then unpack "{{content}}" ++ go (drop 11 cs)
-      else if isPrefixOf "{{" (pack cs)
+      else if isPrefixOf ['{', '{'] cs
          then go (afterClose (drop 2 cs))
       else c :: go rest
 
@@ -1009,7 +1011,7 @@ resolvePartials src tpl = go tpl 64
         findInclude : List Char -> List Char -> Maybe (String, String, String)
         findInclude [] _ = Nothing
         findInclude cs@(c :: more) acc =
-          if isPrefixOf "{{>" (pack cs)
+          if isPrefixOf ['{', '{', '>'] cs
              then let afterMark = drop 3 cs
                   in case break (== '}') afterMark of
                        (nameChars, ('}' :: '}' :: rest)) =>
@@ -1368,7 +1370,7 @@ genFeed base out now siteTitle pages = do
 -- Full build command.
 -- Escape a string for embedding inside a JSON string literal.
 jsonEsc : String -> String
-jsonEsc s = concat (map e (unpack s))
+jsonEsc s = fastConcat (map e (unpack s))
   where
     e : Char -> String
     e '"'  = "\\\""
