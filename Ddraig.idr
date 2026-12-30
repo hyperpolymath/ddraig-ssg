@@ -492,7 +492,7 @@ mutual
         (code, rest) = break (\x => isFence (trim x)) ls
         content = concatMap (\c => c ++ "\n") code
         attrs = if lang == "" then [] else [("class", "language-" ++ lang)]
-    in (Elem "pre" [] [Elem "code" attrs [Text content]], drop 1 rest)
+    in (preBlock [Elem "code" attrs [Text content]], drop 1 rest)
 
   -- Pipe table: `hdr` is the header row; `ls` starts with the separator row.
   parseTable : String -> List String -> (Html, List String)
@@ -578,6 +578,8 @@ defTemplate = """
 <html lang="{{lang}}" prefix="rdf: http://www.w3.org/1999/02/22-rdf-syntax-ns# rdfs: http://www.w3.org/2000/01/rdf-schema# owl: http://www.w3.org/2002/07/owl# schema: http://schema.org/">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title property="schema:name">{{title}}</title>
   <meta name="description" property="schema:description" content="{{description}}">
@@ -1756,6 +1758,17 @@ testAttest = do
     Left vs => do putStrLn "OK: image without alt rejected"
                   traverse_ (\v => putStrLn ("  - " ++ v)) vs
     Right _ => do putStrLn "FAIL: image without alt certified"; exitFailure
+  -- code blocks: the parser's certify; a bare <pre> does not
+  let fenced = parseMarkdownFull "# One\n\n```\nx\n```\n"
+  case certify fenced.blocks of
+    Right _  => putStrLn "OK: fenced code certified"
+    Left  vs => do putStrLn "FAIL: fenced code not certified"
+                   traverse_ (\v => putStrLn ("  - " ++ v)) vs
+                   exitFailure
+  case certify [Elem "h1" [] [Text "One"], Elem "pre" [] [Text "x"]] of
+    Left vs => do putStrLn "OK: unfocusable code block rejected"
+                  traverse_ (\v => putStrLn ("  - " ++ v)) vs
+    Right _ => do putStrLn "FAIL: unfocusable code block certified"; exitFailure
 
 -- Rendering samples and invariants for the diagnostics core. The rendered
 -- text is pinned by tests/golden/cli/test-diagnostics.out; the invariants

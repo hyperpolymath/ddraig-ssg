@@ -5,6 +5,6 @@
 <blockquote><p>a quote</p></blockquote>
 <table><thead><tr><th scope="col">a</th><th scope="col">b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>
 <p><a href="https://x">link</a> and <img src="y.png" alt="img" /></p>
-<pre><code class="language-idris">foo : Int
+<pre tabindex="0"><code class="language-idris">foo : Int
 </code></pre>
 

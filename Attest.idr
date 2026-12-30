@@ -125,6 +125,23 @@ mutual
   countRawF []        = 0
   countRawF (h :: hs) = countRaw h + countRawF hs
 
+-- A <pre> scrolls sideways when a line is long, so a keyboard must be able to
+-- reach it (WCAG 2.1.1). Counted here: every <pre> without tabindex="0".
+preWithoutFocus : String -> List Attr -> Nat
+preWithoutFocus tag attrs =
+  if tagIs "pre" tag && attrValue "tabindex" attrs /= Just "0" then 1 else 0
+
+mutual
+  public export
+  unreachablePre : Html -> Nat
+  unreachablePre (Elem tag attrs kids) = preWithoutFocus tag attrs + unreachablePreF kids
+  unreachablePre _                     = 0
+
+  public export
+  unreachablePreF : List Html -> Nat
+  unreachablePreF []        = 0
+  unreachablePreF (h :: hs) = unreachablePre h + unreachablePreF hs
+
 public export
 oneH1B : List Html -> Bool
 oneH1B bs = countH1F bs == 1
@@ -142,6 +159,14 @@ ImagesLabelled : List Html -> Type
 ImagesLabelled bs = null (unlabelledF bs) = True
 
 public export
+PreReachable : List Html -> Type
+PreReachable bs = unreachablePreF bs = 0
+
+public export
+decPreReachable : (bs : List Html) -> Dec (PreReachable bs)
+decPreReachable bs = decEq (unreachablePreF bs) 0
+
+public export
 decOneH1 : (bs : List Html) -> Dec (OneH1 bs)
 decOneH1 bs = decEq (oneH1B bs) True
 
@@ -156,17 +181,19 @@ decImagesLabelled bs = decEq (null (unlabelledF bs)) True
 -- The conjunction of the content-tree predicates.
 public export
 Accessible : List Html -> Type
-Accessible bs = (OneH1 bs, HeadingNoSkip bs, ImagesLabelled bs)
+Accessible bs = (OneH1 bs, HeadingNoSkip bs, ImagesLabelled bs, PreReachable bs)
 
 public export
 decAccessible : (bs : List Html) -> Dec (Accessible bs)
 decAccessible bs = case decOneH1 bs of
-  No no  => No (\(p, _, _) => no p)
+  No no  => No (\(p, _, _, _) => no p)
   Yes p1 => case decHeadingNoSkip bs of
-    No no  => No (\(_, q, _) => no q)
+    No no  => No (\(_, q, _, _) => no q)
     Yes p2 => case decImagesLabelled bs of
-      No no  => No (\(_, _, r) => no r)
-      Yes p3 => Yes (p1, p2, p3)
+      No no  => No (\(_, _, r, _) => no r)
+      Yes p3 => case decPreReachable bs of
+        No no  => No (\(_, _, _, s) => no s)
+        Yes p4 => Yes (p1, p2, p3, p4)
 
 -- ============================================================================
 -- Echo type: attested output
@@ -198,7 +225,8 @@ attest a = MkAttested a (renderDoc a.blocks) Refl
 -- The predicate names a certified document satisfies (for the certificate).
 public export
 certifiedPredicates : List String
-certifiedPredicates = ["one-h1", "heading-no-skip", "images-labelled", "alt-non-blank-by-construction"]
+certifiedPredicates = ["one-h1", "heading-no-skip", "images-labelled", "alt-non-blank-by-construction",
+                       "pre-keyboard-focusable"]
 
 -- Human-readable violations (recomputed for the rejection path).
 export
@@ -213,6 +241,10 @@ violations bs =
   map (\src => "image has no alt text: " ++ src
                ++ " (describe it, or mark a purely decorative image with {.decorative})")
       (unlabelledF bs)
+  ++
+  (if unreachablePreF bs == 0 then []
+   else ["a keyboard cannot reach " ++ show (unreachablePreF bs)
+         ++ " <pre> block(s); give each tabindex=\"0\""])
 
 -- The build boundary: a TOTAL decision -- a certified `Attested` (carrying its
 -- erased proof) or the list of violations.
@@ -246,3 +278,12 @@ upperH1Counted = Refl
 -- Raw blocks are counted, including inside elements.
 rawCounted : countRawF [Raw "<b>x</b>", Elem "div" [] [Raw "<i>y</i>"]] = 2
 rawCounted = Refl
+
+-- A <pre> a keyboard cannot reach is counted, in any tag case and inside
+-- another element.
+preCaught : unreachablePreF [Elem "PRE" [] [], Elem "div" [] [Elem "pre" [("tabindex", "-1")] []]] = 2
+preCaught = Refl
+
+-- The code block the parsers build is accepted.
+preBlockReachable : unreachablePreF [preBlock [Text "x"]] = 0
+preBlockReachable = Refl

@@ -110,6 +110,24 @@ Text values are HTML-escaped. Other unknown `{{...}}` placeholders are still
 removed silently, as before; the template engine (milestone 2) makes every
 unknown variable an error.
 
+== Security headers in the default template
+
+The default template sets a Content-Security-Policy and a referrer policy in
+`<meta>` tags:
+
+----
+default-src 'self'; img-src 'self' https: data:; object-src 'none'; base-uri 'self'; form-action 'self'
+----
+
+Scripts, styles, fonts and frames must come from the site's own files. Images
+may also come from any `https:` address. So in raw HTML, an inline `<script>`,
+a `style="..."` attribute or an embed from another site is blocked by the
+browser, without a build error. A site that needs one supplies its own
+`templates/default.html`.
+
+A `<meta>` policy cannot set `frame-ancestors`, and it cannot replace HTTP
+headers such as `Strict-Transport-Security`. Those belong to the host.
+
 == The TOML ddraig reads
 
 ddraig reads a subset of TOML and reports anything else (DDR0102) rather

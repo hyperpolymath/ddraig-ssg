@@ -36,12 +36,13 @@ TOML (link:CONFIGURATION.adoc[]); anything else is reported, not guessed.
 ____
 every page is run through a *total* decision (`Attest.idr`) for the
 machine-decidable content-tree criteria: exactly one `<h1>`, non-skipping
-headings, and alt text on every image (an image without alt is a located
-build error, `DDR0801`, unless marked `{.decorative}`).
+headings, alt text on every image (an image without alt is a located
+build error, `DDR0801`, unless marked `{.decorative}`), and keyboard focus
+on every code block.
 ____
 
 How this is implemented::
-`link:Attest.idr[]` defines the three predicates as decidable propositions
+`link:Attest.idr[]` defines the four predicates as decidable propositions
 and `certify` returns either the violations or an `Attested` value whose
 erased `echo` field proves `output = renderDoc source.blocks` for a source
 carrying the (erased) accessibility witness. The Markdown parser
@@ -195,7 +196,7 @@ The `trusted-base` CI job checks for escape hatches.
 | `Html.idr:Alt`, `Html.idr:mkAlt`
 | Alt *meaningfulness* is author-owned. The explicit no-alt forms are handled by O3.
 
-| O3: `certify` yields an `Attested` only for content satisfying one-h1, heading-no-skip and images-labelled, and its output is definitionally `renderDoc` of that content
+| O3: `certify` yields an `Attested` only for content satisfying one-h1, heading-no-skip, images-labelled and pre-keyboard-focusable, and its output is definitionally `renderDoc` of that content
 | `proven`
 | `idris2 --check Attest.idr`
 | `Attest.idr:certify`, `Attest.idr:attest`
