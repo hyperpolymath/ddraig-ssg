@@ -148,8 +148,9 @@ all, because it concedes precisely the criteria that are undecidable.
 ====
 
 What the certificate covers today (`Attest.idr`): the *typed content tree*
-of each page, for exactly one `<h1>`, non-skipping headings, and alt text on
-every image. Three limits are stated rather than hidden:
+of each page, for exactly one `<h1>`, non-skipping headings, alt text on
+every image, and `tabindex="0"` on every `<pre>` so a keyboard can reach a
+block that scrolls. Three limits are stated rather than hidden:
 
 * *Raw HTML* (Markdown passthrough) is opaque text. It is not inspected, and
   the attestation file records how many raw blocks each page has, so a reader

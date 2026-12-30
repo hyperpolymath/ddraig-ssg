@@ -2,6 +2,8 @@
 <html lang="en" prefix="rdf: http://www.w3.org/1999/02/22-rdf-syntax-ns# rdfs: http://www.w3.org/2000/01/rdf-schema# owl: http://www.w3.org/2002/07/owl# schema: http://schema.org/">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title property="schema:name">Ddraig</title>
   <meta name="description" property="schema:description" content="A dependently-typed static-site generator written in Idris 2.">
@@ -38,7 +40,7 @@
 <h2 id="feature-matrix">Feature matrix</h2>
 <table><thead><tr><th scope="col">Feature</th><th scope="col">Status</th></tr></thead><tbody><tr><td>Markdown</td><td>full</td></tr><tr><td>Tables</td><td>yes</td></tr><tr><td>Raw HTML</td><td>yes</td></tr></tbody></table>
 <h2 id="code">Code</h2>
-<pre><code class="language-idris">main : IO ()
+<pre tabindex="0"><code class="language-idris">main : IO ()
 main = putStrLn &quot;Ddraig&quot;
 </code></pre>
 <p>See the <a href="about.html">getting-started page</a> and the project <a href="https://github.com/hyperpolymath/ddraig-ssg">README</a>.</p>

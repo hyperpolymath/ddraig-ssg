@@ -54,9 +54,9 @@ toc::[]
   engine-owned vs author-owned success criteria.
 * *Proof-carrying accessibility (O3)* — every page is run through a *total*
   decision (`Attest.idr`) for the machine-decidable content-tree criteria:
-  exactly one `<h1>`, non-skipping headings, and alt text on every image (an
+  exactly one `<h1>`, non-skipping headings, alt text on every image (an
   image without alt is a located build error, `DDR0801`, unless marked
-  `{.decorative}`). The build *fails* if any page is un-attestable, and emits a
+  `{.decorative}`), and keyboard focus on every code block. The build *fails* if any page is un-attestable, and emits a
   report at `.well-known/accessibility-attestation.json` under the output
   directory. The echo witness relates the checked tree to its rendered body.
   The report counts raw HTML blocks without inspecting them. It excludes

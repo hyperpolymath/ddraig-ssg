@@ -151,6 +151,12 @@ renderDoc : List Html -> String
 renderDoc []        = ""
 renderDoc (b :: bs) = render b ++ "\n" ++ renderDoc bs
 
+||| A code block. A `pre` scrolls sideways when a line is long, so it takes
+||| keyboard focus (WCAG 2.1.1).
+public export
+preBlock : List Html -> Html
+preBlock kids = Elem "pre" [("tabindex", "0")] kids
+
 -- ============================================================================
 -- Worked example (this type-checks)
 -- ============================================================================

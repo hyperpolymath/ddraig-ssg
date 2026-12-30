@@ -7,3 +7,6 @@ OK: whitespace-only alt text rejected
 OK: described and decorative images certified
 OK: image without alt rejected
   - image has no alt text: d.png (describe it, or mark a purely decorative image with {.decorative})
+OK: fenced code certified
+OK: unfocusable code block rejected
+  - a keyboard cannot reach 1 <pre> block(s); give each tabindex="0"

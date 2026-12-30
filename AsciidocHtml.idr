@@ -53,8 +53,8 @@ blk : Block -> Html
 blk (Section _ _) = Text ""   -- headings are built by `toHtml`
 blk (Para is) = Elem "p" [] (inls is)
 blk (Source g c) =
-  Elem "pre" [] [Elem "code" (if g == "" then [] else [("class", "language-" ++ g)]) [Text c]]
-blk (Literal c) = Elem "pre" [] [Text c]
+  preBlock [Elem "code" (if g == "" then [] else [("class", "language-" ++ g)]) [Text c]]
+blk (Literal c) = preBlock [Text c]
 blk (Bullets xs) = Elem "ul" [] (map li xs)
 blk (Numbered xs) = Elem "ol" [] (map li xs)
 
