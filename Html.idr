@@ -33,21 +33,37 @@ import Data.String
 -- Alt text: non-empty by construction
 -- ============================================================================
 
-||| Has this string a character without Unicode's `White_Space` property? The
-||| Prelude's `isSpace`, which `trim` uses, knows only those up to U+00A0, and
-||| not U+0085.
+||| Has this string a character that shows something? Those that do not are
+||| Unicode's `White_Space` characters (`trim` and the Prelude's `isSpace` know
+||| only some of them) and its `Default_Ignorable_Code_Point` characters, such
+||| as the zero-width space. A string that mixes these with other characters is
+||| not blank.
 |||
 ||| It uses the Prelude only: a function from `Data.String` does not reduce in a
 ||| module that has not imported it, so a caller of `MkAlt` that imports only
 ||| `Html` could not solve the proof.
 public export
 isNonBlank : String -> Bool
-isNonBlank s = any (not . isWhiteSpace) (unpack s)
+isNonBlank s = any (not . isBlankChar) (unpack s)
   where
-    isWhiteSpace : Char -> Bool
-    isWhiteSpace c =
-      isSpace c || (c >= '\x2000' && c <= '\x200A') ||
-      elem c ['\x85', '\x1680', '\x2028', '\x2029', '\x202F', '\x205F', '\x3000']
+    within : Char -> (Char, Char) -> Bool
+    within c (lo, hi) = c >= lo && c <= hi
+
+    isBlankChar : Char -> Bool
+    isBlankChar c =
+      isSpace c || any (within c)
+        -- White_Space beyond what `isSpace` knows
+        [ ('\x85', '\x85'), ('\x1680', '\x1680'), ('\x2000', '\x200A')
+        , ('\x2028', '\x2029'), ('\x202F', '\x202F'), ('\x205F', '\x205F')
+        , ('\x3000', '\x3000')
+        -- Default_Ignorable_Code_Point
+        , ('\xAD', '\xAD'), ('\x34F', '\x34F'), ('\x61C', '\x61C')
+        , ('\x115F', '\x1160'), ('\x17B4', '\x17B5'), ('\x180B', '\x180F')
+        , ('\x200B', '\x200F'), ('\x202A', '\x202E'), ('\x2060', '\x206F')
+        , ('\x3164', '\x3164'), ('\xFE00', '\xFE0F'), ('\xFEFF', '\xFEFF')
+        , ('\xFFA0', '\xFFA0'), ('\xFFF0', '\xFFF8'), ('\x1BCA0', '\x1BCA3')
+        , ('\x1D173', '\x1D17A'), ('\xE0000', '\xE0FFF')
+        ]
 
 ||| Alternative text for an image. `MkAlt` is inhabited only when its argument
 ||| is statically non-blank: the erased `So (isNonBlank text)` witness carries
@@ -285,6 +301,14 @@ failing "Can't find an implementation for So"
 failing "Can't find an implementation for So"
   altUnicodeSpace : Alt
   altUnicodeSpace = MkAlt "\x2003\x3000"
+
+failing "Can't find an implementation for So"
+  altZeroWidth : Alt
+  altZeroWidth = MkAlt "\x200B\x200C\x200D\x2060\xFEFF"
+
+-- Invisible characters beside visible ones are allowed.
+altMixed : Alt
+altMixed = MkAlt "\x200B dragon"
 
 -- The counterexample below is left in a comment ON PURPOSE: it does NOT
 -- type-check, which is the whole point of this module.
