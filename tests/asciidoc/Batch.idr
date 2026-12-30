@@ -18,7 +18,7 @@ one path = do
   case parse src of
     Left _ => pure ()
     Right d => do
-      Right () <- writeFile (path ++ ".html") (renderDoc (toHtml d))
+      Right () <- writeFile (path ++ ".html") (renderDoc (fst (toHtml id d)))
         | Left e => die (show e)
       putStrLn path
 

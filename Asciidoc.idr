@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MPL-2.0
-||| SPIKE: a total parser for a strict core of AsciiDoc.
+||| A total parser for a strict core of AsciiDoc.
 |||
 ||| The output is a neutral document tree with no HTML in it, so that a
 ||| generator (Ddraig) adapts it to its own typed HTML. Anything outside the
@@ -24,7 +24,7 @@ data Inline : Type where
 
 public export
 data Block : Type where
-  Heading  : (level : Nat) -> List Inline -> Block
+  Section  : (level : Nat) -> List Inline -> Block
   Para     : List Inline -> Block
   Source   : (lang : String) -> (code : String) -> Block
   Literal  : String -> Block
@@ -508,7 +508,10 @@ isMarker l =
 ||| A non-blank line outside a delimited block.
 line_ : Nat -> String -> String -> State -> State
 line_ n raw l s =
-  if l == "----" || l == "...." then
+  if l == "|===" then
+    -- report a table once and pass over its content
+    { now := InDelim l n Nothing [], attr := Nothing } (problem n "unsupported: table" (close s))
+  else if l == "----" || l == "...." then
     let s' = close (needBlank n "block" s)
         lang = maybe Nothing (sourceLang . snd) s'.attr
     in { now := InDelim l n lang [], attr := Nothing, gap := False } s'
@@ -528,7 +531,7 @@ line_ n raw l s =
     Just (k, t) =>
       if k <= 6 then
         let s' = close (needBlank n "heading" s)
-        in { gap := False } (withInline n t (\is => add (Heading k is)) s')
+        in { gap := False } (withInline n t (\is => add (Section k is)) s')
       else problem n "heading deeper than six" (close s)
     Nothing => if isSuffixOf " +" l then problem n "unsupported: hard line break" (close s)
       else case (stripPrefix "* " l, stripPrefix ". " l) of

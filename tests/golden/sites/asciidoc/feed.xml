@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Ddraig Site</title>
+  <id>https://example.org/feed.xml</id>
+  <updated>2026-06-22T00:00:00Z</updated>
+  <author><name>Ddraig Site</name></author>
+  <link rel="self" href="https://example.org/feed.xml"/>
+  <generator>Ddraig SSG 0.2.0</generator>
+  <entry>
+    <title>About</title>
+    <id>https://example.org/about.html</id>
+    <link href="https://example.org/about.html"/>
+    <updated>2026-06-22T00:00:00Z</updated>
+    <summary></summary>
+  </entry>
+  <entry>
+    <title>Start here</title>
+    <id>https://example.org/guide/start.html</id>
+    <link href="https://example.org/guide/start.html"/>
+    <updated>2026-06-22T00:00:00Z</updated>
+    <summary>Where to begin</summary>
+  </entry>
+  <entry>
+    <title>Dragons &amp; types</title>
+    <id>https://example.org/index.html</id>
+    <link href="https://example.org/index.html"/>
+    <updated>2026-06-22T00:00:00Z</updated>
+    <summary></summary>
+  </entry>
+</feed>

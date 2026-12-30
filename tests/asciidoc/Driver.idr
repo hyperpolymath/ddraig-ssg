@@ -22,7 +22,7 @@ main = do
       traverse_ (\p => putStrLn (path ++ ":" ++ show p.line ++ ": " ++ p.what)) ps
       exitFailure
     Right d => do
-      let html = toHtml d
+      let html = fst (toHtml id d)
       case certify html of
         Right _ => putStr (renderDoc html)
         Left vs => do traverse_ (\v => putStrLn ("a11y: " ++ v)) vs; exitFailure

@@ -7,7 +7,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 mkdir "$work/batch"
-cp "$here/../../Html.idr" "$here/Asciidoc.idr" "$here/AsciidocHtml.idr" "$work/batch/"
+cp "$here/../../Html.idr" "$here/../../Asciidoc.idr" "$here/../../AsciidocHtml.idr" "$work/batch/"
 cp "$here/Batch.idr" "$work/batch/Main.idr"
 if [ -n "${IDRIS_IMAGE:-}" ]; then
   box=$(docker run -d -v "$work:/w" -w /w "$IDRIS_IMAGE" sleep 86400)
