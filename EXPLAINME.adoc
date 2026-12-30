@@ -68,7 +68,7 @@ ____
 How this is implemented::
 `link:Html.idr[]` (`%default total`): `render`, `renderForest` and
 `renderDoc` are structurally recursive. `MkAlt` requires an erased
-`So (trim text /= "")`, and `mkAlt` is the total boundary check for alt text
+`So (isNonBlank text)`, and `mkAlt` is the total boundary check for alt text
 from untrusted input.
 
 Caveat::

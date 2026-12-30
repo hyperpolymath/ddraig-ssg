@@ -23,7 +23,8 @@
 
 module Html
 
-import Data.So
+-- public: a caller of `Void` must be able to discharge its `So` proof.
+import public Data.So
 import Data.String
 
 %default total
@@ -32,15 +33,23 @@ import Data.String
 -- Alt text: non-empty by construction
 -- ============================================================================
 
+||| Has this string a character that is not whitespace, that is, is
+||| `trim s /= ""`? It uses the Prelude only: `Data.String`'s `trim` does not
+||| reduce in a module that has not imported it, so a caller of `MkAlt` that
+||| imports only `Html` could not solve the proof.
+public export
+isNonBlank : String -> Bool
+isNonBlank s = any (not . isSpace) (unpack s)
+
 ||| Alternative text for an image. `MkAlt` is inhabited only when its argument
-||| is statically non-blank: the erased `So (trim text /= "")` witness carries
+||| is statically non-blank: the erased `So (isNonBlank text)` witness carries
 ||| the proof and costs nothing at runtime. `MkAlt ""` and `MkAlt "   "` do not
-||| type-check, because `So (trim "   " /= "")` = `So False` is uninhabited.
+||| type-check, because `So (isNonBlank "   ")` = `So False` is uninhabited.
 ||| (Requiring only `text /= ""` would let whitespace-only alt through, which a
 ||| screen reader announces as nothing.)
 public export
 data Alt : Type where
-  MkAlt : (text : String) -> {auto 0 prf : So (trim text /= "")} -> Alt
+  MkAlt : (text : String) -> {auto 0 prf : So (isNonBlank text)} -> Alt
 
 ||| Recover the underlying text (total).
 public export
@@ -55,7 +64,7 @@ public export
 mkAlt : String -> Maybe Alt
 mkAlt raw =
   let t = trim raw in
-  case choose (trim t /= "") of
+  case choose (isNonBlank t) of
     Left  prf => Just (MkAlt t {prf})
     Right _   => Nothing
 
@@ -67,6 +76,32 @@ mkAlt raw =
 public export
 Attr : Type
 Attr = (String, String)
+
+||| Is this the name of an HTML void element, one that takes no end tag? Ask
+||| with the name in lower case.
+public export
+isVoidName : String -> Bool
+isVoidName "area"   = True
+isVoidName "base"   = True
+isVoidName "br"     = True
+isVoidName "col"    = True
+isVoidName "embed"  = True
+isVoidName "hr"     = True
+isVoidName "img"    = True
+isVoidName "input"  = True
+isVoidName "link"   = True
+isVoidName "meta"   = True
+isVoidName "source" = True
+isVoidName "track"  = True
+isVoidName "wbr"    = True
+isVoidName _        = False
+
+||| `isVoidName` in any case. It lowers with the Prelude only: `Data.String`'s
+||| `toLower` does not reduce in a module that has not imported it, so a caller
+||| of `Void` that imports only `Html` could not solve the proof.
+public export
+isVoidTag : String -> Bool
+isVoidTag tag = isVoidName (pack (map toLower (unpack tag)))
 
 ||| A correct-by-construction HTML fragment. The set of constructors is the set
 ||| of shapes the renderer can emit; there is no constructor for malformed
@@ -94,7 +129,12 @@ data Html : Type where
   ||| A void (self-closing) element: tag + attributes, no children. Renders
   ||| `<tag ... />` (e.g. <hr/>). Distinct from `Elem` so void elements never
   ||| get an invalid end tag.
-  Void : (tag : String) -> List Attr -> Html
+  |||
+  ||| Only a void tag name can be used. A browser reads `<pre />` or `<h1 />`
+  ||| as an opening tag, and Attest's predicates for those elements look at
+  ||| `Elem` only, so either would reach a certified page unchecked.
+  Void : (tag : String) -> {auto 0 prf : So (isVoidTag tag)} ->
+         List Attr -> Html
 
 -- ============================================================================
 -- Rendering (total)
@@ -209,6 +249,30 @@ exampleOk =
 exampleBytes : renderDoc [Elem "p" [("title", "a\"b")] [Text "a<b & c>d"], Void "hr" []]
              = "<p title=\"a&quot;b\">a&lt;b &amp; c&gt;d</p>\n<hr />\n"
 exampleBytes = Refl
+
+-- A void element's name may be in any case.
+voidAnyCase : render (Void "HR" []) = "<HR />"
+voidAnyCase = Refl
+
+-- An element with an end tag cannot be written in the void form. The compiler
+-- checks that each of these is refused, and that the reason is the proof.
+failing "Can't find an implementation for So"
+  voidPre : Html
+  voidPre = Void "pre" []
+
+failing "Can't find an implementation for So"
+  voidHeading : Html
+  voidHeading = Void "H1" []
+
+-- Blank alt text cannot be written. (`mkAlt`'s refusal is checked at run time
+-- by `ddraig test-attest`.)
+failing "Can't find an implementation for So"
+  altEmpty : Alt
+  altEmpty = MkAlt ""
+
+failing "Can't find an implementation for So"
+  altWhitespace : Alt
+  altWhitespace = MkAlt " \t\r\n "
 
 -- The counterexample below is left in a comment ON PURPOSE: it does NOT
 -- type-check, which is the whole point of this module.
