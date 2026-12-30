@@ -33,13 +33,21 @@ import Data.String
 -- Alt text: non-empty by construction
 -- ============================================================================
 
-||| Has this string a character that is not whitespace, that is, is
-||| `trim s /= ""`? It uses the Prelude only: `Data.String`'s `trim` does not
-||| reduce in a module that has not imported it, so a caller of `MkAlt` that
-||| imports only `Html` could not solve the proof.
+||| Has this string a character without Unicode's `White_Space` property? The
+||| Prelude's `isSpace`, which `trim` uses, knows only those up to U+00A0, and
+||| not U+0085.
+|||
+||| It uses the Prelude only: a function from `Data.String` does not reduce in a
+||| module that has not imported it, so a caller of `MkAlt` that imports only
+||| `Html` could not solve the proof.
 public export
 isNonBlank : String -> Bool
-isNonBlank s = any (not . isSpace) (unpack s)
+isNonBlank s = any (not . isWhiteSpace) (unpack s)
+  where
+    isWhiteSpace : Char -> Bool
+    isWhiteSpace c =
+      isSpace c || (c >= '\x2000' && c <= '\x200A') ||
+      elem c ['\x85', '\x1680', '\x2028', '\x2029', '\x202F', '\x205F', '\x3000']
 
 ||| Alternative text for an image. `MkAlt` is inhabited only when its argument
 ||| is statically non-blank: the erased `So (isNonBlank text)` witness carries
@@ -273,6 +281,10 @@ failing "Can't find an implementation for So"
 failing "Can't find an implementation for So"
   altWhitespace : Alt
   altWhitespace = MkAlt " \t\r\n "
+
+failing "Can't find an implementation for So"
+  altUnicodeSpace : Alt
+  altUnicodeSpace = MkAlt "\x2003\x3000"
 
 -- The counterexample below is left in a comment ON PURPOSE: it does NOT
 -- type-check, which is the whole point of this module.
