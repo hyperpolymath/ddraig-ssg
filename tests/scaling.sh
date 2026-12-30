@@ -32,7 +32,9 @@ trap 'rm -rf "$work"' EXIT
 
 # page SHAPE BYTES: a page of about BYTES bytes on standard output.
 page() {
-  awk -v shape="$1" -v want="$2" 'BEGIN {
+  page_shape=$1
+  page_bytes=$2
+  awk -v shape="$page_shape" -v want="$page_bytes" 'BEGIN {
     print "# Title\n"; n = 9
     if (shape == "code")  print "```idris"
     if (shape == "table") print "| a | b |\n|---|---|"
@@ -52,16 +54,18 @@ page() {
 
 # best_ms SHAPE BYTES: the fastest of $runs builds, in milliseconds.
 best_ms() {
-  src=$work/$1-$2
+  bench_shape=$1
+  bench_bytes=$2
+  src=$work/$bench_shape-$bench_bytes
   mkdir -p "$src"
-  page "$1" "$2" > "$src/index.md"
+  page "$bench_shape" "$bench_bytes" > "$src/index.md"
   best=
   i=0
   while [ "$i" -lt "$runs" ]; do
     rm -rf "$work/out"
     t0=$(date +%s%N)
     "$ddraig" build "$src" "$work/out" > "$work/log" 2>&1 \
-      || { cat "$work/log" >&2; echo "scaling: FAIL: build failed ($1, $2 bytes)" >&2; exit 1; }
+      || { cat "$work/log" >&2; echo "scaling: FAIL: build failed ($bench_shape, $bench_bytes bytes)" >&2; exit 1; }
     t1=$(date +%s%N)
     ms=$(((t1 - t0) / 1000000))
     if [ -z "$best" ] || [ "$ms" -lt "$best" ]; then best=$ms; fi
