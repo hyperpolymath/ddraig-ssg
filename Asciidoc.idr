@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MPL-2.0
-||| SPIKE: a total parser for a strict core of AsciiDoc.
+||| A total parser for a strict core of AsciiDoc.
 |||
 ||| The output is a neutral document tree with no HTML in it, so that a
 ||| generator (Ddraig) adapts it to its own typed HTML. Anything outside the
@@ -24,7 +24,7 @@ data Inline : Type where
 
 public export
 data Block : Type where
-  Heading  : (level : Nat) -> List Inline -> Block
+  Section  : (level : Nat) -> List Inline -> Block
   Para     : List Inline -> Block
   Source   : (lang : String) -> (code : String) -> Block
   Literal  : String -> Block
@@ -85,16 +85,32 @@ head_ (c :: _) = c
 endsBare : Char -> Bool
 endsBare c = isSpace c || c == '<' || c == ']' || c == ')'
 
+isLinkFrame : Frame -> Bool
+isLinkFrame (InLink _) = True
+isLinkFrame _ = False
+
 ||| Close a bare URL, giving back trailing sentence punctuation.
 bare : List Char -> Scan -> Scan
 bare acc s =
-  let (punct, url) = span (\c => c == '.' || c == ',' || c == ';' || c == ':') acc
+  let (punct, url) = span (\c => c == '.' || c == ',' || c == ';' || c == ':' || c == '?') acc
       u = pack (reverse url)
       s' = emit (Link u [Plain u]) ({ mode := Text } s)
   in foldl (flip lit) s' (reverse punct)
 
 has : String -> List Char -> Bool
 has p cs = isPrefixOf (unpack p) cs
+
+||| A letter to Asciidoctor. Non-ASCII is included: it cannot be classified
+||| here, so a delimiter beside it is refused rather than guessed.
+wordish : Char -> Bool
+wordish c = isAlphaNum c || c == '_' || ord c > 127
+
+||| After these a constrained delimiter does not open: `<`, `>` and `&` become
+||| entities ending in `;` before formatting is applied.
+blocksOpen : Char -> Char -> Bool
+blocksOpen delim prev =
+  ord prev > 127 || elem prev (unpack ":;}<>&_")
+  || (delim == '`' && elem prev (unpack "\"'`"))
 
 ||| Text that Asciidoctor would rewrite or treat as markup, which this core does
 ||| not do. Used for running text and for backtick code, where Asciidoctor still
@@ -111,25 +127,31 @@ hazard prev c cs =
       token : List Char
       token = takeWhile (not . isSpace) cs
       macro : String -> String -> Maybe String
-      macro rest what = if not inWord && has rest cs then Just what else Nothing
+      macro rest what = if has rest cs && elem '[' cs then Just what else Nothing
       when_ : Bool -> String -> Maybe String
       when_ b w = if b then Just w else Nothing
   in case c of
     '\\' => Just "backslash escape"
     '-' => if next == '>' then Just "arrow replacement"
-           else when_ (next == '-' && ((isSpace prev && isSpace after) || (inWord && isAlphaNum after)))
+           else when_ (next == '-' && ((isSpace prev && isSpace after) || (wordish prev && wordish after)))
                       "dash replacement `--`"
     '=' => when_ (next == '>') "arrow replacement"
     '<' => if next == '<' then Just "cross-reference `<<id>>`"
            else if next == '-' || next == '=' then Just "arrow replacement"
            else when_ (has "http" cs || has "mailto" cs) "angle-bracket URL"
     '.' => when_ (has ".." cs) "ellipsis replacement"
-    '(' => when_ (has "C)" cs || has "R)" cs || has "TM)" cs) "symbol replacement"
+    '(' => when_ (next == '(') "index term `((term))`"
+           <|> when_ (has "C)" cs || has "R)" cs || has "TM)" cs) "symbol replacement"
     '&' => when_ ((next == '#' || isAlpha next) && elem ';' token) "character reference"
     '{' => when_ (isAlpha next) "attribute reference `{name}`"
     '[' => when_ (next == '[') "inline anchor `[[id]]`"
+           <|> when_ (case break (== ']') cs of
+                        (_, _ :: d :: _) => elem d (unpack "*`_#+^~")
+                        _ => False) "formatting attributes `[role]` before markup"
     '_' => when_ (opens && elem '_' cs) "emphasis `_text_`"
-    '+' => when_ ((opens && next /= '+' && elem '+' cs) || (next == '+' && isInfixOf (unpack "++") (drop 1 cs)))
+    '+' => when_ (next == '+' && after == '+') "passthrough `+++`"
+           <|> when_ (next == '+' && elem '+' (drop 1 cs)) "`++` with another `+` later in the line"
+           <|> when_ ((opens && next /= '+' && elem '+' cs) || (next == '+' && isInfixOf (unpack "++") (drop 1 cs)))
                  "passthrough `+text+`"
     '#' => when_ (opens && elem '#' cs) "highlight `#text#`"
     '^' => when_ (elem '^' token) "superscript"
@@ -137,7 +159,7 @@ hazard prev c cs =
     '"' => when_ (next == '`') "curly quotes"
     '\'' => when_ (next == '`') "curly quotes"
     ':' => when_ (has "//" cs) "URL scheme other than https"
-    '@' => when_ (inWord && elem '.' token) "bare e-mail address"
+    '@' => when_ (not (isSpace prev) && elem '.' token) "bare e-mail address"
     'i' => macro "mage:" "image macro"
     'x' => macro "ref:" "xref macro"
     'p' => macro "ass:" "pass macro"
@@ -168,13 +190,15 @@ text n c cs s =
       opens : Bool
       opens = not (isAlphaNum s.prev) && not (isSpace next)
   in case c of
-    '`' => if isAlphaNum s.prev || isSpace next || next == '`'
+    '`' => if isAlphaNum s.prev || isSpace next || next == '`' || blocksOpen '`' s.prev
               then refuse n "backtick inside a word, before a space, or doubled"
               else Right ({ mode := Code False [], prev := c } (flush s))
     '*' => if next == '*' then refuse n "unconstrained bold `**`"
+           else if not (isSpace next) && blocksOpen '*' s.prev then refuse n "`*` directly after punctuation Asciidoctor treats as part of a word"
            else case s.stack of
              ((InStrong, before) :: rest) =>
-                if not (isSpace s.prev) && not (isAlphaNum next)
+                if ord next > 127 then refuse n "non-ASCII character straight after a closing `*`"
+                else if not (isSpace s.prev) && not (wordish next)
                    then Right ({ prev := c } (close_ Strong before rest (flush s)))
                    else Right (lit c s)
              _ => Right (if opens then { prev := c } (open_ InStrong s) else lit c s)
@@ -186,7 +210,9 @@ text n c cs s =
                       -- empty brackets: Asciidoctor shows the address itself
                       else Right ({ prev := c } (close_ (Link u) before rest
                                      (if isNil s'.out then { out := [Plain u] } s' else s')))
-             _ => Right (lit c s)
+             _ => if any (isLinkFrame . fst) s.stack
+                     then refuse n "`]` inside markup inside link text"
+                     else Right (lit c s)
     _ => case hazard s.prev c cs of
            Just w => refuse n w
            Nothing => Right (lit c s)
@@ -206,7 +232,29 @@ finish n s =
 
 ||| What Asciidoctor will not accept straight after a closing backtick.
 joinsAfter : Char -> Bool
-joinsAfter c = isAlphaNum c || c == '"' || c == '\'' || c == '`' || c == '_'
+joinsAfter c = wordish c || c == '"' || c == '\'' || c == '`'
+
+||| Whether `c` can stand in a link address without Asciidoctor rewriting it.
+urlOk : (before : List Char) -> Char -> List Char -> Bool
+urlOk acc c cs =
+  let prev = fromMaybe ' ' (head' acc)
+  in if isAlphaNum c then True
+     else if elem c (unpack "/=%") then True
+     -- Asciidoctor gives back only one mark at the end of an address
+     else if c == '?' then not (elem (head_ cs) (unpack ".,;:?"))
+     -- a colon only before a port or `//`, so no macro hides in an address
+     else if c == ':' then isDigit (head_ cs) || head_ cs == '/'
+     else if c == '.' then not (elem (head_ cs) (unpack ".,;:?"))
+     else if c == '-' then head_ cs /= '-'
+     else if c == '_' || c == '#' then isAlphaNum prev
+     else False
+
+linkTargetOk : List Char -> Bool
+linkTargetOk cs =
+  let target = takeWhile (/= '[') cs
+  in if isPrefixOf (unpack "https://") target
+        then isAlphaNum (head_ (drop 8 target))
+        else not (elem ':' target) && (isAlphaNum (head_ target) || elem (head_ target) (unpack "/.#"))
 
 ||| One step: the new state, and how many further characters were consumed.
 ||| Not recursive, so the termination argument lives entirely in `scan`.
@@ -214,13 +262,21 @@ step_ : Nat -> Char -> List Char -> Scan -> Either Problem (Nat, Scan)
 step_ n c cs s =
   case s.mode of
     Code True acc =>
-      if c == '+' && head_ cs == '`' && joinsAfter (head_ (drop 1 cs))
+      if c == '+' && head_ cs == '`' && isSpace (fromMaybe ' ' (head' acc))
+         then refuse n "literal code span ending in a space"
+      else if c == ' ' && isNil acc then refuse n "literal code span starting with a space"
+      else if c == '+' && head_ cs == '`' && isNil acc
+         then refuse n "empty literal code span"
+      else if c == '+' && head_ cs == '`' && joinsAfter (head_ (drop 1 cs))
          then refuse n "closing backtick joined to what follows"
       else if c == '+' && head_ cs == '`'
          then Right (1, { mode := Text, prev := '`' } (emit (Mono (pack (reverse acc))) s))
+         else if c == '+' then refuse n "`+` inside a literal code span"
          else Right (0, { mode := Code True (c :: acc) } s)
     Code False acc =>
-      if c /= '`' && c /= '"' && c /= '\'' && not (c == '+' && isNil acc)
+      if (c == 'l' && isPrefixOf (unpack "ink:") cs) || (c == 'h' && isPrefixOf (unpack "ttps://") cs)
+         then refuse n "a link inside code; write it as `+literal+` in backticks"
+      else if c /= '`' && c /= '"' && c /= '\'' && not (c == '+' && isNil acc)
          && (isJust (hazard (fromMaybe '`' (head' acc)) c cs)
              || (c == '*' && not (isAlphaNum (fromMaybe '`' (head' acc))) && not (isSpace (head_ cs)) && elem '*' cs))
          then refuse n ("markup inside code; write it as `+literal+` in backticks (at '" ++ pack [c] ++ "')")
@@ -235,17 +291,31 @@ step_ n c cs s =
       if c == '[' then Right (0, { mode := Text, prev := c }
                                    (open_ (InLink (pack (reverse acc))) s))
       else if isSpace c then Left (MkProblem n "link without `[text]`")
+      else if not (urlOk acc c cs) then refuse n "character in a link address"
       else Right (0, { mode := Url False (c :: acc) } s)
     Url True acc =>
       if c == '[' then Right (0, { mode := Text, prev := c }
                                    (open_ (InLink (pack (reverse acc))) s))
+      else if c == '<' || (c == ')' && not (isSpace (head_ cs))) then refuse n "character in a link address"
       else if endsBare c then map (0,) (text n c cs (bare acc s))
+      -- sentence punctuation after an address; `bare` gives it back to the text
+      else if not (urlOk acc c cs) && not (elem c (unpack ",;:?") && isSpace (head_ cs))
+         then refuse n "character in a link address"
       else Right (0, { mode := Url True (c :: acc) } s)
     Text =>
-      if c == 'l' && isPrefixOf (unpack "ink:") cs
+      if c == 'l' && isPrefixOf (unpack "ink:") cs && any (isLinkFrame . fst) s.stack
+         then refuse n "a link inside link text"
+      else if c == 'l' && isPrefixOf (unpack "ink:") cs && not (linkTargetOk (drop 4 cs))
+         then refuse n "link target other than a path or an https address"
+      else if c == 'l' && isPrefixOf (unpack "ink:") cs
          then Right (4, { mode := Url False [] } (flush s))
-      else if c == 'h' && isPrefixOf (unpack "ttps://") cs && isAlphaNum s.prev
-         then refuse n "URL joined to the word before it"
+      -- a bare URL is only linked after a space, a bracket or at the start
+      else if c == 'h' && isPrefixOf (unpack "ttps://") cs && not (isSpace s.prev || s.prev == '(')
+         then refuse n "URL joined to what comes before it"
+      else if c == 'h' && isPrefixOf (unpack "ttps://") cs && any (isLinkFrame . fst) s.stack
+         then refuse n "URL inside link text"
+      else if c == 'h' && isPrefixOf (unpack "ttps://") cs && not (isAlphaNum (head_ (drop 7 cs)))
+         then refuse n "`https://` without a host"
       else if c == 'h' && isPrefixOf (unpack "ttps://") cs
          then Right (7, { mode := Url True (reverse (unpack "https://")) } (flush s))
       else map (0,) (text n c cs s)
@@ -360,9 +430,16 @@ rejected l =
   else if isPrefixOf "> " l then Just "Markdown quote"
   else if isPrefixOf "- " l then Just "dash list"
   else if isDigitList (unpack l) then Just "explicitly numbered list"
-  else if isInfixOf ":: " l || isSuffixOf "::" l then Just "description list"
+  else if isLetterList (unpack l) then Just "lettered or roman list"
+  else if isInfixOf ":: " l || isSuffixOf "::" l || isInfixOf ";; " l || isSuffixOf ";;" l
+          then Just "description list"
   else Nothing
   where
+    isLetterList : List Char -> Bool
+    isLetterList (c :: '.' :: d :: _) = isAlpha c && isSpace d
+    isLetterList cs = case span (\c => elem c (unpack "ivxIVX")) cs of
+      (_ :: _, ')' :: _) => True
+      _ => False
     isDigitList : List Char -> Bool
     isDigitList cs = case span isDigit cs of
       (_ :: _, '.' :: ' ' :: _) => True
@@ -419,12 +496,22 @@ blockText rev =
 underline : String -> Bool
 underline l = case unpack l of
   (c :: d :: cs) => elem c (unpack "=-~^+*_.") && all (== c) (d :: cs)
+  [c] => elem c (unpack "=-~^+")   -- a short title can have a one-mark underline
   _ => False
+
+||| Any way Asciidoctor starts a list item.
+isMarker : String -> Bool
+isMarker l =
+  isPrefixOf "* " l || isPrefixOf ". " l
+    || maybe False (\w => isSuffixOf "list" w) (rejected l)
 
 ||| A non-blank line outside a delimited block.
 line_ : Nat -> String -> String -> State -> State
 line_ n raw l s =
-  if l == "----" || l == "...." then
+  if l == "|===" then
+    -- report a table once and pass over its content
+    { now := InDelim l n Nothing [], attr := Nothing } (problem n "unsupported: table" (close s))
+  else if l == "----" || l == "...." then
     let s' = close (needBlank n "block" s)
         lang = maybe Nothing (sourceLang . snd) s'.attr
     in { now := InDelim l n lang [], attr := Nothing, gap := False } s'
@@ -432,20 +519,26 @@ line_ n raw l s =
     problem n ("unsupported: delimited block, break or heading underline `" ++ l ++ "`") (close s)
   else if isJust (sourceLang l) || l == "[arabic]" then
     { attr := Just (n, l), gap := False } (close (needBlank n "attribute line" s))
+  else if isJust (headingOf l) && (isSuffixOf "=" l || isSuffixOf " +" l) then
+    problem n "unsupported: heading ending in `=` or ` +`" (close s)
+  else if isJust (headingOf l) && maybe False (== "description list") (rejected l) then
+    problem n "unsupported: `::` in a heading line (a description list)" (close s)
   else case headingOf l of
     Just (S Z, t) =>
-      if isNothing s.heading && isNil s.blocks && isNothing s.attr && not (busy s)
+      if isNothing s.heading && isNil s.blocks && isNothing s.attr && isIdle s.now
          then withInline n t (\is => { heading := Just is, titled := True }) (close s)
          else problem n "a second or late `= Title`" (close s)
     Just (k, t) =>
       if k <= 6 then
         let s' = close (needBlank n "heading" s)
-        in { gap := False } (withInline n t (\is => add (Heading k is)) s')
+        in { gap := False } (withInline n t (\is => add (Section k is)) s')
       else problem n "heading deeper than six" (close s)
-    Nothing => case (stripPrefix "* " l, stripPrefix ". " l) of
+    Nothing => if isSuffixOf " +" l then problem n "unsupported: hard line break" (close s)
+      else case (stripPrefix "* " l, stripPrefix ". " l) of
       (Just t, _) => item False n t s
       (_, Just t) => item True n t s
-      _ => if isSuffixOf " +" l then problem n "unsupported: hard line break" (close s)
+      _ => if isPrefixOf " " raw && isMarker (trim l)
+             then problem n "unsupported: indented list marker" (close s)
            else if not (busy s) && (isPrefixOf " " raw || isPrefixOf "\t" raw)
              then problem n "unsupported: indented literal paragraph" (close s)
            else case rejected l of
@@ -464,7 +557,8 @@ owed n l s = case s.attr of
 
 step : State -> (Nat, String) -> State
 step s (n, raw) =
-  let l = pack (reverse (dropWhile isSpace (reverse (unpack raw)))) in
+  -- not `isSpace`: Asciidoctor keeps a non-breaking space as text
+  let l = pack (reverse (dropWhile (\c => c == ' ' || c == '\t' || c == '\r') (reverse (unpack raw)))) in
   case s.now of
     InDelim d start lang acc =>
       if l == d
@@ -474,6 +568,9 @@ step s (n, raw) =
               in add blk ({ now := None, gap := False } s)
          else { now := InDelim d start lang (l :: acc) } s
     _ =>
+      if any (\c => (isSpace c || c == '\160') && c /= ' ' && c /= '\r') (unpack raw)
+         then problem n "unsupported: a tab or non-breaking space" (close s)
+      else
       -- A line comment is dropped, as Asciidoctor does. `////` blocks are not supported.
       -- After a blank line it also ends a list: that is how two lists are kept apart.
       if isPrefixOf "//" raw && not (isPrefixOf "///" raw)

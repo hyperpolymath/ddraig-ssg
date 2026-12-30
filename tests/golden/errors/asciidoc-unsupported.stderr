@@ -1,0 +1,17 @@
+error[DDR0401]: unsupported: table
+ --> fixtures/asciidoc-broken/index.adoc:5:1
+  |
+5 | |===
+  | ^^^^
+  |
+  = help: ASCIIDOC.adoc lists the AsciiDoc that ddraig reads
+
+error[DDR0401]: unsupported: arrow replacement
+ --> fixtures/asciidoc-broken/index.adoc:9:1
+  |
+9 | An arrow a -> b.
+  | ^^^^^^^^^^^^^^^^
+  |
+  = help: ASCIIDOC.adoc lists the AsciiDoc that ddraig reads
+
+ddraig: build stopped: 2 errors

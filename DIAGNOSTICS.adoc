@@ -86,7 +86,7 @@ Codes are grouped by area, one hundred per area:
 | DDR01xx | Site configuration (work package 1, milestone 1)
 | DDR02xx | Templates (milestone 2)
 | DDR03xx | Content model: sections, taxonomies, pagination (milestone 3)
-| DDR04xx | Markdown and shortcodes (milestone 4)
+| DDR04xx | Page markup: Markdown, AsciiDoc and shortcodes (milestone 4)
 | DDR06xx | Aliases and redirects (milestone 6)
 | DDR07xx | Internationalisation (milestone 7)
 | DDR08xx | Accessibility certification
@@ -115,7 +115,8 @@ The codes that exist today:
 | DDR0109 | A configuration file could not be read
 | DDR0201 | A template uses a `{{site...}}` or `{{data...}}` variable that does not exist
 | DDR0202 | A template variable holds a list, which cannot be shown as text
-| DDR0301 | The site has no non-draft Markdown pages
+| DDR0301 | The site has no non-draft Markdown or AsciiDoc pages
+| DDR0401 | An AsciiDoc page uses something ddraig does not read
 | DDR0801 | An image has no alt text and is not marked decorative (`{.decorative}`)
 |===
 

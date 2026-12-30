@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// SPDX-FileCopyrightText: 2026 Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+= AsciiDoc in ddraig
+
+ddraig builds `.adoc` pages beside Markdown ones. It reads a small part of
+AsciiDoc and *refuses the rest* with a `DDR0401` error naming the line, so
+that markup is never published as text.
+
+== What is read
+
+* One `= Title` line at the top, followed by a blank line. It is the page's
+  only `h1`, and its title unless the front matter gives one.
+* Headings `==` to `======`.
+* Paragraphs, and `//` line comments (dropped).
+* Lists with `*` or `.` markers, one level deep.
+* `----` blocks, optionally after `[source,language]`, and `....` blocks.
+* `*bold*`, `\`code\``, `\`+literal+\``, `link:target[text]` and `https://`
+  addresses.
+
+Front matter between `---` lines works as it does for Markdown. It is a
+ddraig extension: Asciidoctor needs `skip-front-matter` to ignore it.
+
+== What to do when a page is refused
+
+* Put a blank line before every list, heading and block.
+* Write punctuation that AsciiDoc would rewrite (`->`, `--`, `...`, `(C)`,
+  braces) as literal code: `\`+like this+\``.
+* Tables, admonitions, attributes, includes, images, cross-references, emphasis
+  and nested lists are not read yet.
+
+== Guarantees, and how they are established
+
+The parser (`Asciidoc.idr`) is total: the compiler checks that it terminates
+on every input. CI type-checks it.
+
+That an accepted page renders as Asciidoctor renders it is *tested, not
+proven*. `tests/asciidoc/` holds the evidence, which needs Asciidoctor and bun
+and is not run by CI:
+
+* `sh tests/asciidoc/test.sh` — every file in `cases/reject` is refused and
+  every file in `cases/accept` matches Asciidoctor.
+* `sh tests/asciidoc/fuzz.sh SEED ROUNDS` — random and mutated documents,
+  compared with Asciidoctor, with each mismatch shrunk.
+
+The last 500,000-document run (seeds 50000 to 50019, Asciidoctor 2.0.20,
+129,660 accepted) found no mismatch. That bounds the rate only for documents
+the generator can write; it is not a proof that no difference exists.
+
+== Design
+
+`Asciidoc.parse` returns a tree with no HTML in it, so the module can become a
+library of its own. `AsciidocHtml.idr` adapts the tree to the typed HTML core,
+so AsciiDoc pages pass through the same accessibility decision as Markdown
+pages.
+
+casket-ssg renders through Pandoc, which reads AsciiDoc itself from 3.8.3, so
+it does not need this parser.

@@ -67,6 +67,7 @@ data Code
   | TemplateUnknownVariable
   | TemplateNotText
   | NoPages
+  | AsciiDocUnsupported
   | ImageMissingAlt
 
 ||| Every code, in identifier order. Keep in step with `Code`: the
@@ -79,7 +80,8 @@ allCodes =
   , BuildIO, OutputConflict
   , TomlSyntax, TomlUnsupported, TomlDuplicate, ConfigUnknownTable, ConfigUnknownKey
   , ConfigWrongType, ConfigBadValue, ConfigMenuEntry, ConfigUnreadable
-  , TemplateUnknownVariable, TemplateNotText, NoPages, ImageMissingAlt ]
+  , TemplateUnknownVariable, TemplateNotText, NoPages, AsciiDocUnsupported
+  , ImageMissingAlt ]
 
 ||| The stable identifier printed in messages and accepted by `ddraig explain`.
 ||| Never reuse or renumber one: people search for them.
@@ -104,6 +106,7 @@ codeId ConfigUnreadable        = "DDR0109"
 codeId TemplateUnknownVariable = "DDR0201"
 codeId TemplateNotText         = "DDR0202"
 codeId NoPages                 = "DDR0301"
+codeId AsciiDocUnsupported     = "DDR0401"
 codeId ImageMissingAlt         = "DDR0801"
 
 ||| Look a code up by its identifier (exact match).
@@ -255,9 +258,17 @@ explanation TemplateNotText = MkExplanation
   , "tags = [\"a\", \"b\"], needs a loop, which arrives with the template engine"
   , "(work package 1, milestone 2). Until then, use a string."
   ]
+explanation AsciiDocUnsupported = MkExplanation
+  "an AsciiDoc page uses something ddraig does not read"
+  [ "ddraig reads a small part of AsciiDoc and refuses the rest, rather than"
+  , "printing markup as text or guessing how Asciidoctor would render it."
+  , "ASCIIDOC.adoc lists what is read. The usual fixes are a blank line before"
+  , "a list, heading or block, a `= Title` line at the top, and writing literal"
+  , "punctuation inside `+...+` in backticks."
+  ]
 explanation NoPages = MkExplanation
-  "the site has no non-draft Markdown pages"
-  [ "Add a non-draft .md or .markdown page outside the reserved directories."
+  "the site has no non-draft Markdown or AsciiDoc pages"
+  [ "Add a non-draft .md, .markdown or .adoc page outside the reserved directories."
   ]
 explanation ImageMissingAlt = MkExplanation
   "an image has no alt text and is not marked decorative"

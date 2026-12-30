@@ -17,6 +17,9 @@ toc::[]
 
 == Features
 
+* *AsciiDoc pages* — `.adoc` sources are read by a total parser of a small
+  part of AsciiDoc; anything else stops the build with its line. See
+  link:ASCIIDOC.adoc[ASCIIDOC.adoc].
 * *Recursive multi-page build* — mirrors a source tree of `.md`/`.markdown`
   into an output tree of `.html`.
 * *Site configuration* — an optional `ddraig.toml` (title, base URL,

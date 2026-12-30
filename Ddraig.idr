@@ -17,6 +17,8 @@ import System.Directory
 import System.File
 
 import Html
+import Asciidoc
+import AsciidocHtml
 import State
 import Attest
 import Diagnostic
@@ -326,7 +328,7 @@ doInline text = renderForest (inlineNodes text)
 record Heading where
   constructor MkHeading
   level : Nat
-  text  : String
+  inner : List Html   -- the heading's inline content, already parsed
   hslug : String
 
 -- (The former string-accumulating ParserState machine, its close-helpers, the
@@ -462,7 +464,7 @@ mutual
         let sl = slugify htext
             node = Elem ("h" ++ show lvl) [("id", sl)] (inlineNodes htext)
             (bs, hs) = parseBlocks ls
-        in (node :: bs, MkHeading lvl htext sl :: hs)
+        in (node :: bs, MkHeading lvl (inlineNodes htext) sl :: hs)
       Nothing =>
         if isTableRow l && nextIsSep ls then
           let (node, rest) = parseTable l ls
@@ -561,7 +563,7 @@ buildToc hs =
   where
     item : Heading -> String
     item h = "<li class=\"toc-l" ++ show h.level ++ "\">"
-               ++ "<a href=\"#" ++ h.hslug ++ "\">" ++ doInline h.text ++ "</a></li>\n"
+               ++ "<a href=\"#" ++ h.hslug ++ "\">" ++ renderForest h.inner ++ "</a></li>\n"
 
 -- ============================================================================
 -- Template Engine
@@ -1051,10 +1053,68 @@ toHtmlPath rel =
      then substr 0 (length rel `minus` 9) rel ++ ".html"
   else if strHasSuffix ".md" rel
      then substr 0 (length rel `minus` 3) rel ++ ".html"
+  else if strHasSuffix ".adoc" rel
+     then substr 0 (length rel `minus` 5) rel ++ ".html"
   else rel ++ ".html"
 
 isMarkdown : String -> Bool
 isMarkdown p = strHasSuffix ".md" p || strHasSuffix ".markdown" p
+
+isAsciiDoc : String -> Bool
+isAsciiDoc p = strHasSuffix ".adoc" p
+
+isPage : String -> Bool
+isPage p = isMarkdown p || isAsciiDoc p
+
+-- `//` comment lines before the front matter (an SPDX header) are dropped, so
+-- that the front matter is still found. Returns how many lines were dropped.
+dropLeadingComments : String -> (Nat, String)
+dropLeadingComments content = go 0 (lines content)
+  where
+    go : Nat -> List String -> (Nat, String)
+    go n (l :: ls) =
+      if isPrefixOf "//" l && not (isPrefixOf "///" l) then go (S n) ls
+      else if trim l == "" then go (S n) ls
+      else (n, unlines (l :: ls))
+    go n [] = (n, "")
+
+-- A parsed page: its front matter, its content, and a title to fall back on.
+record Source where
+  constructor MkSource
+  sfm : Frontmatter
+  smd : MdResult
+  stitle : String
+
+markdownSource : String -> String -> Source
+markdownSource rel content =
+  let (fm, body) = parseFrontmatter content
+  in MkSource fm (parseMarkdownFull body) rel
+
+-- An AsciiDoc page. Anything outside the supported core stops the build, with
+-- the line in the file, rather than being printed as text.
+asciidocSource : (file : String) -> String -> Either (List Diagnostic) Source
+asciidocSource file content =
+  let (skipped, rest) = dropLeadingComments content
+      (fm, body) = parseFrontmatter rest
+      -- lines of the file before the AsciiDoc body begins
+      offset = skipped + (length (lines rest) `minus` length (lines body))
+      source = lines content
+  in if fm.draft
+        then Right (MkSource fm (MkMdResult "" [] []) "")
+        else case Asciidoc.parse body of
+          Left problems => Left (map (locate offset source) problems)
+          Right doc =>
+            let (blocks, entries) = AsciidocHtml.toHtml slugify doc
+                heads = map (\e => MkHeading e.level e.inner e.anchor) entries
+            in Right (MkSource fm (MkMdResult (renderDoc blocks) heads blocks) (plain doc.title))
+  where
+    locate : Nat -> List String -> Problem -> Diagnostic
+    locate offset source p =
+      let n = offset + p.line
+          width = maybe 1 length (head' (drop (n `minus` 1) source))
+      in atPos file n 1 (max 1 width) "" $
+         withHelp "ASCIIDOC.adoc lists the AsciiDoc that ddraig reads" $
+         diagError AsciiDocUnsupported p.what
 
 -- Join a base URL and a site-absolute path into an absolute URL. With an empty
 -- base the path is returned unchanged (best effort; a base URL is required for
@@ -1194,14 +1254,18 @@ buildOne ctx rel = do
   case r of
     Left err => ioProblem ("cannot read " ++ inPath) err
     Right content => do
-      let (fm, body) = parseFrontmatter content
+      parsed <- the (io Source) $
+        if isAsciiDoc rel
+           then either failBuild pure (asciidocSource inPath content)
+           else pure (markdownSource rel content)
+      let fm = parsed.sfm
       if fm.draft
          then do putStrLn ("  - skip (draft): " ++ rel); pure Nothing
          else do
-           let md = parseMarkdownFull body
+           let md = parsed.smd
            let toc = buildToc md.toc
            tpl <- loadTemplate src ctx.ctxVars fm.template
-           let title = if fm.title == "" then rel else fm.title
+           let title = if fm.title == "" then parsed.stitle else fm.title
            let fm2 = { title := title } fm
            let relHtml = toHtmlPath rel
            let canonical = absUrl base ("/" ++ relHtml)
@@ -1538,7 +1602,7 @@ buildSite src out cliBase = do
        checkDestination out
        all <- walkFiles src ""
        -- skip files under templates/, public/, and the asset dirs (handled separately)
-       let mdFiles = filter (\p => isMarkdown p && not (underSpecial p)) all
+       let mdFiles = filter (\p => isPage p && not (underSpecial p)) all
        let copies = mapMaybe assetTarget all
        let customStyle = elem "assets/style.css" all
        let generated : List String = ["sitemap.xml","feed.xml",".well-known/accessibility-attestation.json"]
@@ -1546,11 +1610,13 @@ buildSite src out cliBase = do
        checkTargets (map toHtmlPath mdFiles ++ map snd copies ++ generated ++ styles)
        mkDirP out
        checkDestination out
-       putStrLn ("Found " ++ show (length mdFiles) ++ " markdown file(s).")
+       let adocCount = length (filter isAsciiDoc mdFiles)
+       putStrLn ("Found " ++ show (length mdFiles `minus` adocCount) ++ " markdown file(s).")
+       when (adocCount > 0) $ putStrLn ("Found " ++ show adocCount ++ " AsciiDoc file(s).")
        results <- buildEach ctx mdFiles
        let pages = map (.page) results
        when (null pages) $
-         failBuild [diagError NoPages ("no non-draft Markdown pages in " ++ src)]
+         failBuild [diagError NoPages ("no non-draft Markdown or AsciiDoc pages in " ++ src)]
        traverse_ (copyAsset src out) copies
        writeDefaultStyle out customStyle
        genSitemap base out pages

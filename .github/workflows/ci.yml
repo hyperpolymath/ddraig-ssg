@@ -32,6 +32,10 @@ jobs:
         run: ./build/exec/ddraig --version
       - name: Type-check typed HTML core (proof O2 + alt-presence)
         run: idris2 --check Html.idr
+      - name: Type-check the AsciiDoc parser (total) and its HTML adapter
+        run: |
+          idris2 --check Asciidoc.idr
+          idris2 --check AsciidocHtml.idr
       - name: Type-check a2ml STATE validator (proof O1 - validateState total)
         run: idris2 --check State.idr
       - name: Type-check accessibility attestation (proof O3 - echo types)
