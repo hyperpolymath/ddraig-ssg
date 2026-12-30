@@ -95,7 +95,7 @@ attrValue name ((k, v) :: rest) = if toLower k == name then Just v else attrValu
 
 bareImgTag : String -> List Attr -> List String
 bareImgTag tag attrs =
-  if tagIs "img" tag && maybe True (\a => trim a == "") (attrValue "alt" attrs)
+  if tagIs "img" tag && maybe True (not . isNonBlank) (attrValue "alt" attrs)
      then [fromMaybe "" (attrValue "src" attrs)]
      else []
 
@@ -266,6 +266,10 @@ certify bs = case decAccessible bs of
 -- An <img> built as a generic element without alt is caught.
 elemImgCaught : unlabelledF [Void "IMG" [("src", "x.png")]] = ["x.png"]
 elemImgCaught = Refl
+
+-- So is one whose alt is only Unicode spaces.
+elemImgBlankAlt : unlabelledF [Void "img" [("src", "x.png"), ("alt", "\x2003\x3000")]] = ["x.png"]
+elemImgBlankAlt = Refl
 
 -- An <img> built as a generic element WITH alt is accepted.
 elemImgWithAltOk : unlabelledF [Void "img" [("src", "x.png"), ("ALT", "a cat")]] = []
